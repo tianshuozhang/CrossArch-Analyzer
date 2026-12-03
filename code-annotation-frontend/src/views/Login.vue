@@ -90,7 +90,12 @@ export default defineComponent({
               message.error('游客进入失败：' + (res.description || '请重试'))
             }
           })
-          .catch(() => message.error('游客进入失败，请检查后端服务'))
+          .catch((err) => {
+            // err 为后端返回的 {state, description} 或网络错误
+            const desc = (err && err.description) || (err && err.message) || ''
+            console.error('游客登录失败:', err)
+            message.error(desc ? `游客登录失败：${desc}` : '游客进入失败（网络异常）')
+          })
           .finally(() => { loading.value = false })
       })
     }
