@@ -65,6 +65,12 @@ export default defineComponent({
             message.error(res.description)
           }
         })
+        .catch((err) => {
+          // 后端 4xx 时 err 为 {state, description}
+          const desc = (err && err.description) || ''
+          console.error('登录失败:', err)
+          message.error(desc || '登录失败（服务异常），请稍后重试')
+        })
         .finally(() => { loading.value = false })
     }
     function enterAsGuest() {

@@ -49,8 +49,9 @@ def login():
     print(f"Password received: {password}")
     # 验证用户
     user = user_db.get_user_by_username(username)
-    
+
     if not user or not check_password_hash(user["password_hash"], password):
+        print(f"Login FAILED: user={username!r} found={user is not None}")
         return (
             jsonify(
                 {
