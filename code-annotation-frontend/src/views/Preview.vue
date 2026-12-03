@@ -795,6 +795,13 @@ export default {
 
         if (!this.inputText) {
           // ============ 项目级分析：走真实后端三步流水线 ============
+          const token = window.localStorage.getItem('token')
+          if (!token) {
+            clearInterval(analysisInterval);
+            this.toast('请先登录（或用游客入口）再进行分析');
+            this.isAnalyzing = false;
+            return false;
+          }
           if (!this.currentProjectId) {
             clearInterval(analysisInterval);
             this.toast('请先上传或打开一个项目，再进行分析');
@@ -893,6 +900,14 @@ export default {
         }
         else {
           // ============ 聊天问答：Analysis/ask ============
+          const token = window.localStorage.getItem('token')
+          if (!token) {
+            clearInterval(analysisInterval);
+            this.analysisProgress = 100;
+            this.toast('请先登录（或用游客入口）再使用问答');
+            this.isAnalyzing = false;
+            return false
+          }
           const askFd = new FormData()
           askFd.append('question', this.inputText || '')
           const r = await fetch(base + '/Analysis/ask', { method: 'POST', body: askFd, headers: this._authHeaders() })

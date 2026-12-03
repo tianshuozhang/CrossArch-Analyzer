@@ -68,8 +68,31 @@ export default defineComponent({
         .finally(() => { loading.value = false })
     }
     function enterAsGuest() {
-      window.localStorage.setItem('userId', 'demo')
-      router.push({ name: 'code' })
+      // 游客模式：自动注册/登录一个游客账号，使受保护接口可用
+      loading.value = true
+      const guestName = 'guest_' + Math.random().toString(36).slice(2, 8)
+      const regParams = new URLSearchParams()
+      regParams.append('username', guestName)
+      regParams.append('password', 'guest123456')
+      // 注册（已存在则忽略失败，继续登录）
+      postData(path.website.register, regParams).catch(() => {}).finally(() => {
+        const loginParams = new URLSearchParams()
+        loginParams.append('username', guestName)
+        loginParams.append('password', 'guest123456')
+        postData(path.website.login, loginParams)
+          .then((res) => {
+            if (res.state === 'success' && res.rst && res.rst.token) {
+              setToken(res.rst.token)
+              window.localStorage.setItem('userId', guestName)
+              message.success('游客模式已进入（自动创建临时账号）')
+              router.push({ name: 'code' })
+            } else {
+              message.error('游客进入失败：' + (res.description || '请重试'))
+            }
+          })
+          .catch(() => message.error('游客进入失败，请检查后端服务'))
+          .finally(() => { loading.value = false })
+      })
     }
     return { formState, loading, onFinish, onFinishFailed, handleLogin, enterAsGuest }
   },
