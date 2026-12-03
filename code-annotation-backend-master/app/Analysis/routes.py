@@ -7,7 +7,7 @@ from utils.token import token_required
 from utils.file import execute_read_file_data
 from utils.path import *
 from utils.zip import *
-from utils.analysis import execute_analysis, execute_ask
+from utils.analysis import execute_analysis, execute_ask, _running_analysis_threads, _threads_lock
 
 from db.db_user import UserDB
 from db.db_task import TaskDB
@@ -34,25 +34,43 @@ def cancel_task(user_id: int):
         )
     task_id = int(task_id)
 
-    # === 2. 设置任务取消，并等待任务结束 ===
+    # === 2. 检查任务是否存在 ===
+    if task_db.get_task_progress(task_id) is None:
+        return (
+            jsonify({"state": "failed", "description": "任务不存在", "rst": {}}),
+            404,
+        )
+
+    # === 3. 设置任务取消，并等待工作线程结束（协调 race） ===
     task_db.set_task_killed(task_id)
-    for _ in range(60):
-        time.sleep(0.5)
-        if task_db.get_task_killed(task_id):
+    with _threads_lock:
+        thread = _running_analysis_threads.get(task_id)
+    if thread is not None:
+        thread.join(timeout=30)
+        if thread.is_alive():
+            # 工作线程卡在 LLM 调用等长操作上，无法立刻取消
+            return (
+                jsonify(
+                    {
+                        "state": "failed",
+                        "description": "任务取消超时，请稍后重试",
+                        "rst": {},
+                    }
+                ),
+                400,
+            )
+    # 兜底：等待 killed 标志被工作线程（check_and_update）清理
+    for _ in range(30):
+        if not task_db.get_task_killed(task_id):
             break
+        time.sleep(0.5)
     else:
         return (
-            jsonify(
-                {
-                    "state": "failed",
-                    "description": "超时",
-                    "rst": {},
-                }
-            ),
+            jsonify({"state": "failed", "description": "任务取消超时", "rst": {}}),
             400,
         )
-    # === 3. 清理任务资源 ===
-    shutil.rmtree(path_dir_analysis_task(user_id, task_id))
+    # === 4. 清理任务资源（工作线程已退出，无竞态） ===
+    shutil.rmtree(path_dir_analysis_task(user_id, task_id), ignore_errors=True)
     task_db.delete_task(task_id)
 
     return (

@@ -30,35 +30,46 @@ def _register_project_and_save(
     # === 1. 向数据库注册项目信息并保存项目 ===
     project_id = project_db.add_project(name=project_name, user_id=user_id)
 
-    if ext == ".zip":
-        # === 如果是zip，先解压整理好目录结构，然后压缩到对应位置 ===
-        extract_root_path = path_dir_extract(user_id)
-        path_tool_clean_dir(extract_root_path)
-        zip_extract_fileStorage_to(file, path_dir_extract_content(user_id))
-        os.makedirs(path_dir_extract_graph(user_id))
-        zip_pack_dir_to(
-            src_root_dir_path=extract_root_path,
-            dst_zip_path=path_file_save_zip(user_id, project_id),
-        )
-        shutil.rmtree(extract_root_path)
+    try:
+        if ext == ".zip":
+            # === 如果是zip，先解压整理好目录结构，然后压缩到对应位置 ===
+            extract_root_path = path_dir_extract(user_id)
+            path_tool_clean_dir(extract_root_path)
+            zip_extract_fileStorage_to(file, path_dir_extract_content(user_id))
+            os.makedirs(path_dir_extract_graph(user_id))
+            zip_pack_dir_to(
+                src_root_dir_path=extract_root_path,
+                dst_zip_path=path_file_save_zip(user_id, project_id),
+            )
+            shutil.rmtree(extract_root_path, ignore_errors=True)
 
-    else:
-        # === 如果不是zip，则生成一个整理好目录结构的zip ===
-        zip_make_a_zip(
-            path_file_save_zip(user_id, project_id),
-            [
-                (f"content/{file.filename}", file.stream.read()),
-                ("graph/", ""),
-            ],
-        )
+        else:
+            # === 如果不是zip，则生成一个整理好目录结构的zip ===
+            zip_make_a_zip(
+                path_file_save_zip(user_id, project_id),
+                [
+                    (f"content/{file.filename}", file.stream.read()),
+                    ("graph/", ""),
+                ],
+            )
 
-    # === 2. 向数据库注册文件信息 ===
-    project_path = path_file_save_zip(user_id=user_id, project_id=project_id)
-    register_project_files(project_path, project_id)
+        # === 2. 向数据库注册文件信息 ===
+        project_path = path_file_save_zip(user_id=user_id, project_id=project_id)
+        register_project_files(project_path, project_id)
 
-    # === 3. 获取项目的目录树并返回 ===
-    project_tree = make_file_tree_from_zip(project_path)
-    save_file_tree_to_zip(project_path, project_tree)
+        # === 3. 获取项目的目录树并返回 ===
+        project_tree = make_file_tree_from_zip(project_path)
+        save_file_tree_to_zip(project_path, project_tree)
+    except Exception:
+        # 失败回滚：删除已写入的 zip 与数据库记录，避免留下半成品项目
+        project_zip_path = path_file_save_zip(user_id, project_id)
+        if os.path.exists(project_zip_path):
+            try:
+                os.remove(project_zip_path)
+            except OSError:
+                pass
+        project_db.delete_project_by_id(project_id)
+        raise
     # === 4. 返回项目ID和目录树 ===
     return project_id, project_tree
 
@@ -87,13 +98,25 @@ def upload_project(user_id: int):
         )
 
     # === 2. 向数据库注册项目信息并保存项目 ===
-    project_id, project_tree = _register_project_and_save(
-        project_name=project_name,
-        user_id=user_id,
-        file=file,
-        base_name=base_name,
-        ext=ext,
-    )
+    try:
+        project_id, project_tree = _register_project_and_save(
+            project_name=project_name,
+            user_id=user_id,
+            file=file,
+            base_name=base_name,
+            ext=ext,
+        )
+    except Exception as e:
+        return (
+            jsonify(
+                {
+                    "state": "fail",
+                    "description": "项目保存失败，已回滚",
+                    "rst": {"msg": str(e)},
+                }
+            ),
+            500,
+        )
 
     # === 3. 打开该项目 ===
     try:
@@ -149,13 +172,25 @@ def add_project(user_id: int):
         )
 
     # === 2. 向数据库注册项目信息，并将文件保存到指定位置 ===
-    project_id, _ = _register_project_and_save(
-        project_name=project_name,
-        user_id=user_id,
-        file=file,
-        base_name=base_name,
-        ext=ext,
-    )
+    try:
+        project_id, _ = _register_project_and_save(
+            project_name=project_name,
+            user_id=user_id,
+            file=file,
+            base_name=base_name,
+            ext=ext,
+        )
+    except Exception as e:
+        return (
+            jsonify(
+                {
+                    "state": "fail",
+                    "description": "项目保存失败，已回滚",
+                    "rst": {"msg": str(e)},
+                }
+            ),
+            500,
+        )
 
     return (
         jsonify(

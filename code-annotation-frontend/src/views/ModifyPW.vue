@@ -1,126 +1,69 @@
 <template>
-  <header-nav></header-nav>
-  <div class="container">
-    <a-form
-      :model="formState"
-      v-bind="layout"
-      name="nest-messages"
-      :validate-messages="validateMessages"
-      @finish="onFinish"
-      class="login-form"
-    >
-      <h1 style="text-align: center">修改密码</h1>
-
-      <a-form-item :name="['user', 'telphone']" label="手机号" :rules="[{ required: true }]">
-        <a-input v-model:value="formState.user.telphone" />
+  <auth-layout title="修改密码" subtitle="验证手机号与旧密码后设置新密码">
+    <a-form layout="vertical" @finish="onFinish">
+      <a-form-item label="手机号" required>
+        <a-input v-model:value="formState.user.telphone" size="large" placeholder="请输入手机号" />
       </a-form-item>
-
-      <a-form-item :name="['user', 'old_password']" label="旧密码" :rules="[{ required: true }]">
-        <a-input-password v-model:value="formState.user.old_password" />
+      <a-form-item label="旧密码" required>
+        <a-input-password v-model:value="formState.user.old_password" size="large" placeholder="请输入旧密码" />
       </a-form-item>
-
-      <a-form-item :name="['user', 'new_password']" label="新密码" :rules="[{ required: true }]">
-        <a-input-password v-model:value="formState.user.new_password" />
+      <a-form-item label="新密码" required>
+        <a-input-password v-model:value="formState.user.new_password" size="large" placeholder="请输入新密码" />
       </a-form-item>
-
-      <a-form-item :name="['user', 'new_password_again']" label="再次输入密码" :rules="[{ required: true }]">
-        <a-input-password v-model:value="formState.user.new_password_again" />
+      <a-form-item label="再次输入密码" required>
+        <a-input-password v-model:value="formState.user.new_password_again" size="large" placeholder="请再次输入新密码" />
       </a-form-item>
-
-      <a-form-item :wrapper-col="{ offset: 8, span: 16 }">
-        <a-button type="primary" html-type="submit" @click="handleModifyPW()">修改密码</a-button>
-      </a-form-item>
+      <a-button type="primary" size="large" block :loading="loading" @click="handleModifyPW()">修改密码</a-button>
     </a-form>
-  </div>
+    <template #alt>
+      <span>想起来了？</span>
+      <router-link to="/login">返回登录</router-link>
+    </template>
+  </auth-layout>
 </template>
 
 <script>
-import { defineComponent, reactive } from "vue";
-import path from "@/api/path.js";
-import { postData } from "@/api/webpost";
-import { message } from "ant-design-vue";
-import { useRouter } from "vue-router";
-import HeaderNav from "@/components/HeaderNav.vue";
+import { defineComponent, reactive, ref } from 'vue'
+import AuthLayout from '@/components/AuthLayout.vue'
+import path from '@/api/path.js'
+import { postData } from '@/api/webpost'
+import { message } from 'ant-design-vue'
+import { useRouter } from 'vue-router'
 
 export default defineComponent({
-  components: {
-    HeaderNav,
-  },
+  components: { AuthLayout },
   setup() {
-    const router = useRouter();
-
-    const layout = {
-      labelCol: {
-        span: 8,
-      },
-      wrapperCol: {
-        span: 16,
-      },
-    };
-    const validateMessages = {
-      required: "${label} is required!",
-      types: {
-        email: "${label} is not a valid email!",
-        number: "${label} is not a valid number!",
-      },
-      number: {
-        range: "${label} must be between ${min} and ${max}",
-      },
-    };
+    const router = useRouter()
+    const loading = ref(false)
     const formState = reactive({
       user: {
-        telphone: "",
-        old_password: "",
-        new_password: "",
-        new_password_again: "",
+        telphone: '',
+        old_password: '',
+        new_password: '',
+        new_password_again: '',
       },
-    });
-    const onFinish = (values) => {
-      console.log("Success:", values);
-    };
+    })
+    const onFinish = () => {}
     function handleModifyPW() {
-      let params = new URLSearchParams();
-      params.append("telphone", formState.user.telphone);
-      params.append("old_password", formState.user.old_password);
-      params.append("new_password", formState.user.new_password);
-      params.append("new_password_again", formState.user.new_password_again);
-      let url = path.website.modifyPW;
-      postData(url, params).then((res) => {
-        console.log(res);
-        if (res.state === "success") {
-          message.success(res.description);
-          router.push({
-            name: "login",
-          });
-        } else {
-          message.error(res.description);
-        }
-      });
+      loading.value = true
+      let params = new URLSearchParams()
+      params.append('telphone', formState.user.telphone)
+      params.append('old_password', formState.user.old_password)
+      params.append('new_password', formState.user.new_password)
+      params.append('new_password_again', formState.user.new_password_again)
+      let url = path.website.modifyPW
+      postData(url, params)
+        .then((res) => {
+          if (res.state === 'success') {
+            message.success(res.description)
+            router.push({ name: 'login' })
+          } else {
+            message.error(res.description)
+          }
+        })
+        .finally(() => { loading.value = false })
     }
-    return {
-      formState,
-      onFinish,
-      layout,
-      validateMessages,
-      handleModifyPW,
-    };
+    return { formState, loading, onFinish, handleModifyPW }
   },
-});
+})
 </script>
-
-<style scoped>
-.container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 650px;
-  background-size: cover;
-  background: #eeeded;
-}
-.login-form {
-  border-radius: 6px;
-  background: #ffffff;
-  width: 450px;
-  padding: 25px 25px 5px 25px;
-}
-</style>

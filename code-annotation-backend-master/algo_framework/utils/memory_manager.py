@@ -206,11 +206,19 @@ class MemoryManager:
             elif format_type == "json":
                 # 使用JSON保存（可读性好，但需要特殊处理）
                 self._save_with_json(filepath)
-            # 更新最新状态引用
+            # 更新最新状态引用（用文件副本代替符号链接，兼容 Windows/无权限环境）
             latest_path = self.storage_path / f"{agent_id}_latest.{format_type}"
-            if latest_path.exists():
-                latest_path.unlink()
-            latest_path.symlink_to(filename)
+            # filename 可能已被 _save_with_* 改写扩展名，取实际保存的文件
+            saved_path = filepath
+            if not saved_path.exists():
+                # _save_with_pickle/json 内部改过扩展名，重试常见扩展名
+                alt = filepath.with_suffix(".pkl" if format_type == "pickle" else ".json")
+                if alt.exists():
+                    saved_path = alt
+            if saved_path.exists():
+                import shutil as _shutil
+
+                _shutil.copyfile(saved_path, latest_path)
 
         except Exception as e:
             print(f"保存记忆失败: {e}")

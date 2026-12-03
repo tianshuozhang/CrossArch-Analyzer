@@ -10,8 +10,17 @@ from algo_framework.utils.llm_prompts import (
     system_prompts_for_ask,
 )
 from algo_framework.utils.global_vars import task_data
+from algo_framework.utils.llm_config import is_llm_configured
 
 from llm_tools.task import check_and_update
+from llm_tools.project_context import get_project_context
+
+import json
+import re
+import shutil
+
+# ask 返回中 graph 为空对象的前端契约值
+EMPTY_GRAPH = {}
 
 
 def analyze(
@@ -20,62 +29,134 @@ def analyze(
     user_prompt="请为我分析以下代码的架构依赖关系，并生成一份详细的报告。",
 ):
     task_data["task_id_saved"] = task_id
-    check_and_update(task_id, 1)
-    # orig_file_paths, file_paths = PreScreener.prescreen(project_root)
-    project_root = project_root.rstrip("/")
-    orig_file_paths = [project_root + "/PacketMath.h"]
-    file_paths = [project_root + "/PacketMath.h"]
-    check_and_update(task_id, 5)
     task_data["task_progress"] = 5
-    file_tagTarget_relations, advice = CodeRewriter.rewrite(
-        file_paths,
-        *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
-    )
-    check_and_update(task_id, 70)
-    file_analysis_results = CodeAnalyzer.analyze(
-        file_paths,
-        file_tagTarget_relations,
-        *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
-    )
-    check_and_update(task_id, 80)
-    file_analysis_results = ph.modify_file_path(
-        file_analysis_results, file_paths, orig_file_paths, project_root
-    )
+    check_and_update(task_id, 5)
+    # 预筛选：扫描项目下所有支持的源文件，复制到临时目录进行分析
+    orig_file_paths, file_paths = PreScreener.prescreen(project_root)
+    task_data["task_progress"] = 5
+    check_and_update(task_id, 5)
+    if not file_paths:
+        # 没有可分析的文件：直接产出空结果报告
+        file_tagTarget_relations, advice = {}, []
+        file_analysis_results = ph.FileResultDict(data={})
+    else:
+        check_and_update(task_id, 7)
+        file_tagTarget_relations, advice = CodeRewriter.rewrite(
+            file_paths,
+            *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
+        )
+        check_and_update(task_id, 70)
+        file_analysis_results = CodeAnalyzer.analyze(
+            file_paths,
+            file_tagTarget_relations,
+            *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
+        )
+        check_and_update(task_id, 80)
+        file_analysis_results = ph.modify_file_path(
+            file_analysis_results, file_paths, orig_file_paths, project_root
+        )
 
-    report_Agent_instance = report_Agent(system_prompts_for_reporter)
+    # 清理预筛选临时目录
+    _cleanup_prescreen_temp(file_paths)
 
-    report = report_Agent_instance.get_response(
-        f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}"
-    )
+    report = _generate_report(user_prompt, advice, file_analysis_results)
     check_and_update(task_id, 95)
 
     result = api(file_analysis_results, report)
-
-    # import json
-
-    # result_data = [
-    #     {
-    #         "file_path": item["file_path"],
-    #         "tag_data": [
-    #             {
-    #                 "start": tag_item["start"],
-    #                 "end": tag_item["end"],
-    #                 "arch_names": list(tag_item["arch_names"]),
-    #             }
-    #             for tag_item in item["tag_data"]
-    #         ],
-    #     }
-    #     for item in result["file_tag_data"]
-    # ]
-    # print(json.dumps(result_data, indent=4))
-
     return result
 
 
-def ask(question: str):
+def _generate_report(user_prompt, advice, file_analysis_results) -> str:
+    """生成自然语言报告；LLM 未配置时降级为静态摘要。"""
+    if is_llm_configured():
+        report_Agent_instance = report_Agent(system_prompts_for_reporter)
+        return report_Agent_instance.get_response(
+            f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}"
+        )
+    # 降级：无 API Key 时输出静态摘要，保证流水线路径可走通
+    file_count = len(file_analysis_results.data) if file_analysis_results.data else 0
+    return (
+        "（LLM 未配置，以下为静态摘要）\n"
+        f"共分析了 {file_count} 个文件，静态分析共产生 {len(advice) if isinstance(advice, list) else 0} 条修改建议。"
+    )
+
+
+def _cleanup_prescreen_temp(file_paths: list[str]):
+    """删除预筛选生成的临时目录（tempfile.mkdtemp 产生）。"""
+    if not file_paths:
+        return
+    temp_dir = None
+    try:
+        from pathlib import Path
+
+        # 临时目录 = 新路径去掉相对路径部分后的根
+        for p in file_paths:
+            # prescreen 的临时目录形如 <temp>/prescreened_xxx/...
+            parts = Path(p).parts
+            if "prescreened_" in str(p):
+                idx = None
+                for i, part in enumerate(parts):
+                    if part.startswith("prescreened_"):
+                        idx = i
+                        break
+                if idx is not None:
+                    temp_dir = Path(*parts[: idx + 1])
+                    break
+        if temp_dir and temp_dir.exists() and "prescreened_" in temp_dir.name:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    except Exception as e:
+        print(f"清理预筛选临时目录失败（忽略）: {e}")
+
+
+def ask(question: str, project_root: str = "", user_id: int | None = None):
+    """回答用户关于当前项目的问题。
+
+    注入当前项目的上下文（关键文件内容、已有分析结果），
+    并尝试让 LLM 返回结构化的 graph（ECharts option）。
+    """
+    context = ""
+    if project_root or user_id is not None:
+        try:
+            context = get_project_context(user_id=user_id, project_root=project_root)
+        except Exception as e:
+            print(f"构建项目上下文失败（忽略）: {e}")
+
+    user_prompt = question
+    if context:
+        user_prompt = f"{context}\n\n---\n用户问题：{question}"
+
     agent = rewrite_Agent(system_prompts_for_ask)
-    response = agent.get_response(question)
-    return {"response": response}
+    response = agent.get_response(user_prompt)
+
+    graph = _extract_graph(response)
+    return {"response": response, "graph": graph}
+
+
+_GRAPH_JSON_PATTERN = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def _extract_graph(response: str) -> dict:
+    """尝试从回答中提取 ECharts 图配置；无图时返回空对象（前端契约）。"""
+    if not response or not is_llm_configured():
+        return EMPTY_GRAPH
+    try:
+        for match in _GRAPH_JSON_PATTERN.finditer(response):
+            candidate = json.loads(match.group(1))
+            if _looks_like_graph(candidate):
+                return candidate
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return EMPTY_GRAPH
+
+
+def _looks_like_graph(candidate) -> bool:
+    """判断 JSON 是否像可视化图配置（含 title/option/series/xAxis 等字段）。"""
+    if not isinstance(candidate, dict):
+        return False
+    if "option" in candidate or "series" in candidate:
+        return True
+    graph_keys = {"title", "xAxis", "yAxis", "legend", "tooltip"}
+    return bool(set(candidate.keys()) & graph_keys)
 
 
 def api(file_analysis_results, report):

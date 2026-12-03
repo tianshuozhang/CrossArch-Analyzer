@@ -94,7 +94,7 @@ class RelationDB(DBc):
     def get_relations_by_project_id(self, project_id: int):
         """获取项目下的所有关系"""
         sql = f"SELECT * FROM snippet_arch_tag_relations WHERE project_id = %s"
-        self.execute(sql, (project_id))
+        self.execute(sql, (project_id,))
         results = self.cursor.fetchall()
         return self._map_results(results)
 

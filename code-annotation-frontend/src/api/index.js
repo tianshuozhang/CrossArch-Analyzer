@@ -1,5 +1,4 @@
 import axios from "axios";
-axios.defaults.withCredentials = true;
 
 function toType(obj) {
   return {}.toString.call(obj).match(/\s([a-zA-Z]+)/)[1].toLowerCase();
@@ -21,25 +20,50 @@ function filterNull(o) {
   return o;
 }
 
-function setHeaders(headers) {
-  axios.defaults.headers.token = headers.token;
+// 统一的 token 管理（登录后存入，退出时清除）
+export function setToken(token) {
+  window.localStorage.setItem("token", token);
+}
+export function getToken() {
+  return window.localStorage.getItem("token");
+}
+export function clearToken() {
+  window.localStorage.removeItem("token");
+  window.localStorage.removeItem("userId");
 }
 
 function apiAxios(method, url, headers, params, success, failure) {
-  if (headers) {
-    headers = filterNull(headers);
-    setHeaders(headers);
-  }
+  // 后端所有接口读 request.form / request.files（form-data 或 urlencoded）
+  // FormData 原样传；普通对象转成 URLSearchParams
+  let data = null;
   if (params) {
     params = filterNull(params);
+    if (params instanceof FormData) {
+      data = params;
+    } else if (method === "POST" || method === "PUT") {
+      const fd = new URLSearchParams();
+      for (const key in params) {
+        if (params[key] !== undefined && params[key] !== null) {
+          fd.append(key, params[key]);
+        }
+      }
+      data = fd;
+    }
   }
+
+  const requestHeaders = {};
+  const token = getToken();
+  if (token) {
+    requestHeaders["Authorization"] = "Bearer " + token;
+  }
+
   axios({
     method: method,
     url: url,
-    data: method === "POST" || method === "PUT" ? params : null,
+    data: data,
     params: method === "GET" || method === "DELETE" ? params : null,
+    headers: requestHeaders,
     withCredentials: false,
-    crossDomain: true,
   })
     .then(function (res) {
       if (res.data) {
@@ -50,9 +74,16 @@ function apiAxios(method, url, headers, params, success, failure) {
     })
     .catch(function (err) {
       let res = err.response;
+      // 401 = token 缺失/过期，跳回登录页
+      if (res && res.status === 401) {
+        clearToken();
+        window.location.href = "/login";
+        return;
+      }
       if (err) {
         window.alert("api error, HTTP CODE: " + (res && res.status));
       }
+      if (failure) failure(res && res.data);
     });
 }
 

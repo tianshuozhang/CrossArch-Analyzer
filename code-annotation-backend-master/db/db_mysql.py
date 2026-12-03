@@ -1,13 +1,75 @@
-import pymysql
-from pymysql.cursors import DictCursor
+import sqlite3
+import os
+import re
+import threading
 
 
-def dict_factory(cursor, row):
-    """保持与原来相同的字典工厂函数，但PyMySQL的DictCursor已经能返回字典"""
-    d = {}
-    for idx, col in enumerate(cursor.description):
-        d[col[0]] = row[idx]
-    return d
+# 数据库文件位置：项目根目录下 db/classify_c.db
+_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "classify_c.db")
+
+# SQLite 连接锁：sqlite3 默认 check_same_thread=True，而后端有线程任务，
+# 这里用一个全局连接 + 锁保证跨线程安全
+_conn = None
+_lock = threading.RLock()
+
+
+def _get_conn():
+    global _conn
+    if _conn is None:
+        _conn = sqlite3.connect(_DB_FILE, check_same_thread=False)
+        _conn.row_factory = sqlite3.Row  # 返回字典式行（兼容原 DictCursor 用法）
+        _conn.execute("PRAGMA foreign_keys = ON")
+    return _conn
+
+
+class _DictCursor:
+    """包装 sqlite3 cursor，fetchone/fetchall 返回 dict（兼容原 DictCursor 用法）"""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, sql, params=()):
+        return self._cursor.execute(sql, params)
+
+    def fetchall(self):
+        return [dict(row) for row in self._cursor.fetchall()]
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    @property
+    def lastrowid(self):
+        return self._cursor.lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def close(self):
+        self._cursor.close()
+
+
+def _mysql_to_sqlite(sql: str) -> str:
+    """把 MySQL 风格 SQL 转成 SQLite 兼容形式"""
+    # %s -> ? 占位符
+    sql = sql.replace("%s", "?")
+    # 反引号 -> 双引号（或直接去掉）
+    sql = sql.replace("`", "")
+    # ENGINE=... / CHARSET=... / COMMENT '...' / TINYINT(1) / UNIQUE KEY xxx (...)
+    sql = re.sub(r"ENGINE=\w+\s+DEFAULT\s+CHARSET=\w+;?", ";", sql)
+    # "id BIGINT PRIMARY KEY AUTO_INCREMENT NOT NULL UNIQUE" -> "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL UNIQUE"（仅首列）
+    sql = re.sub(
+        r"`?(\w+)`?\s+BIGINT\s+PRIMARY\s+KEY\s+AUTO_INCREMENT",
+        r"\1 INTEGER PRIMARY KEY AUTOINCREMENT",
+        sql,
+        count=1,
+    )
+    sql = re.sub(r"COMMENT\s+'[^']*'", "", sql)
+    sql = sql.replace("TINYINT(1)", "TINYINT")
+    # "UNIQUE KEY name (a, b)" -> "UNIQUE(a, b)"
+    sql = re.sub(r"UNIQUE\s+KEY\s+\w+\s*\(([^)]*)\)", r"UNIQUE(\1)", sql)
+    return sql
 
 
 class DBc:
@@ -19,85 +81,68 @@ class DBc:
         database="classify_c",
         port=3306,
         charset="utf8mb4",
-        init_table_sql="CREATE TABLE IF NOT EXISTS feeds (_id INT AUTO_INCREMENT PRIMARY KEY, url VARCHAR(255), title VARCHAR(255));",
+        init_table_sql="CREATE TABLE IF NOT EXISTS feeds (_id INTEGER PRIMARY KEY AUTOINCREMENT, url VARCHAR(255), title VARCHAR(255));",
         table_name="feeds",
     ):
         """
-        初始化MySQL连接
-        参数说明:
-        host: MySQL主机地址
-        user: root
-        password: 123456
-        database: 数据库名 classify_c
-        port: 端口，默认3306
-        charset: 字符集，默认utf8mb4
-        init_table_sql: 初始化表的SQL语句
+        初始化 SQLite 连接（替代原 MySQL 版本，参数保留以兼容现有调用）
         """
-        try:
-            # 建立MySQL连接
-            self.con = pymysql.connect(
-                host=host,
-                user=user,
-                password=password,
-                database=database,
-                port=port,
-                charset=charset,
-                cursorclass=DictCursor,  # 使用DictCursor直接返回字典
-                autocommit=False,  # 关闭自动提交，使用手动提交
-            )
-            self.cursor = self.con.cursor()
-            self.table_name = table_name
-            # 创建表
-            if init_table_sql:
-                self.cursor.execute(init_table_sql)
+        self.con = _get_conn()
+        self.cursor = _DictCursor(self.con.cursor())
+        self.table_name = table_name
+        if init_table_sql:
+            with _lock:
+                self.cursor.execute(_mysql_to_sqlite(init_table_sql))
                 self.con.commit()
-
-        except pymysql.Error as e:
-            print(f"数据库连接错误: {e}")
-            raise
 
     def execute(self, sql, params=()):
         """执行SQL语句"""
+        sql = _mysql_to_sqlite(sql)
         try:
-            self.cursor.execute(sql, params)
-            self.con.commit()
-        except pymysql.Error as e:
-            self.con.rollback()  # 出错时回滚
+            with _lock:
+                self.cursor.execute(sql, params)
+                self.con.commit()
+        except sqlite3.Error as e:
+            self.con.rollback()
             print(f"SQL执行错误: {e}, SQL: {sql}, Params: {params}")
             raise
 
+    def fetchall(self):
+        """fetchall 并转成 dict 列表（兼容原 DictCursor）"""
+        return [dict(row) for row in self.cursor.fetchall()]
+
+    def fetchone(self):
+        """fetchone 并转成 dict（兼容原 DictCursor）"""
+        row = self.cursor.fetchone()
+        return dict(row) if row is not None else None
+
     def close(self):
-        """关闭数据库连接"""
-        if self.cursor:
-            self.cursor.close()
-        if self.con:
-            self.con.close()
+        """关闭数据库连接（共享连接，实际不关闭）"""
+        pass
 
     def insert(self, url, title):
         """插入数据"""
-        # 注意：MySQL使用%s作为占位符，而不是?
         self.execute(
             f"INSERT INTO {self.table_name} (url, title) VALUES (%s, %s)", (url, title)
         )
-        return self.cursor.lastrowid  # PyMySQL也支持lastrowid获取自增ID
+        return self.cursor.lastrowid
 
     def delete(self, id):
         """删除数据"""
-        # 使用参数化查询防止SQL注入
         self.execute(f"DELETE FROM {self.table_name} WHERE _id = %s", (id,))
 
     def selectall(self, where="1=1"):
         """查询所有数据"""
-        # 注意：这里使用参数化查询
         sql = f"SELECT * FROM {self.table_name} WHERE {where}"
-        self.cursor.execute(sql)
-        return self.cursor.fetchall()
+        self.cursor.execute(_mysql_to_sqlite(sql))
+        return [dict(row) for row in self.cursor.fetchall()]
 
     def selectone(self, where="1=1"):
         """查询单条数据"""
         sql = f"SELECT * FROM {self.table_name} WHERE {where}"
-        self.cursor.execute(sql)
-        return self.cursor.fetchone()
+        self.cursor.execute(_mysql_to_sqlite(sql))
+        row = self.cursor.fetchone()
+        return dict(row) if row else None
 
     def clear(self):
         """清空表"""

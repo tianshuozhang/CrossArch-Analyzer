@@ -53,6 +53,22 @@ def save_file(user_id: int):
             404,
         )
     file_data = request.form.get("file_data")
+    if file_data:
+        # 前端可能传 JSON 字符串，统一解析为 dict
+        try:
+            if isinstance(file_data, str):
+                file_data = json.loads(file_data)
+        except json.JSONDecodeError:
+            return (
+                jsonify(
+                    {
+                        "state": "fail",
+                        "description": "file_data 不是合法的 JSON",
+                        "rst": {},
+                    }
+                ),
+                400,
+            )
     if not file_data:
         return (
             jsonify(

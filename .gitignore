@@ -64,3 +64,19 @@ package-lock.json
 LLM/models/
 LLM/memory/
 LLM/config/**/
+# venv & local runtime
+.venv/
+.cac/
+# backend runtime data
+code-annotation-backend-master/data/
+code-annotation-backend-master/db/*.db
+# frontend build artifacts
+code-annotation-frontend/dist/
+code-annotation-frontend/node_modules/
+# local models (large)
+code-annotation-backend-master/algo_framework/models/
+# agent runtime memory
+code-annotation-backend-master/algo_framework/memory/
+# local env
+code-annotation-backend-master/.env
+

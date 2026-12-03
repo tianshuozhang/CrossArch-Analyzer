@@ -57,7 +57,7 @@ class FileDB(DBc):
     def get_file_id_by_file_path(self, file_path: str, project_id: int) -> int | None:
         """根据文件路径获取文件ID"""
         sql = "SELECT id FROM files WHERE path = %s"
-        self.execute(sql, (file_path))
+        self.execute(sql, (file_path,))
         result = self.cursor.fetchone()
         return result["id"] if result else None
 

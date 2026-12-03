@@ -1,34 +1,32 @@
 <template>
-  <header-nav :current="'admin-projects'"></header-nav>
-  <div class="app" :style="{gridTemplateColumns: '320px 1fr 320px'}">
+  <div class="app" :style="{gridTemplateColumns: '300px 1fr 300px'}">
+    <!-- ===== unified topbar ===== -->
     <header class="topbar">
       <div class="brand">
-        <div class="logo">Q</div>
-        <div class="title">管理员 - 用户项目管理</div>
+        <div class="logo">C</div>
+        <div class="title">CrossArch · 管理员</div>
       </div>
       <div class="top-actions">
-        <button class="btn ghost" @click="toggleLeft">{{ leftCollapsed? '▸ 展开左侧':'▾ 收起左侧' }}</button>
-        <button class="btn ghost" @click="toggleCode">{{ codeCollapsed? '▸ 展开预览':'▾ 收起预览' }}</button>
-        <button class="btn ghost" @click="toggleChatOnly">{{ chatOnly? '全布局':'仅对话' }}</button>
-        <button class="btn ghost" @click="toggleTheme">{{ theme==='light'?'🌙 暗色':'☀️ 亮色' }}</button>
+        <button class="icon-btn" @click="toggleTheme" :title="theme==='light'?'切换暗色':'切换亮色'">
+          <BulbFilled v-if="theme==='light'" /><BulbOutlined v-else />
+        </button>
+        <header-nav :current="'admin-projects'"></header-nav>
       </div>
     </header>
 
     <aside class="left" v-show="!leftCollapsed">
-      <div class="panel-title strong">
-        <span>功能区</span>
-        <button class="icon-btn" @click="toggleLeft">{{ leftCollapsed? '▸ 展开左侧':'▾ 收起左侧' }}</button>
-      </div>
       <section class="panel">
-        <div class="panel-title">项目管理</div>
-        <div class="project-controls">
-          <button class="btn primary" @click="loadUserData">刷新用户数据</button>
+        <div class="panel-title strong">
+          <span>项目管理</span>
+          <div class="panel-actions">
+            <button class="icon-btn small" @click="loadUserData" title="刷新用户数据"><ReloadOutlined /></button>
+          </div>
         </div>
       </section>
       <section class="panel">
         <div class="panel-title">管理员功能</div>
-        <div class="project-controls">
-          <button class="btn secondary" @click="showAdminPanel = true">查看用户项目</button>
+        <div class="panel-body">
+          <a-button block size="small" @click="showAdminPanel = true"><TeamOutlined />查看用户项目</a-button>
         </div>
       </section>
     </aside>
@@ -36,30 +34,33 @@
     <main class="center">
       <section class="code" v-show="!codeCollapsed">
         <div class="code-toolbar">
+          <div class="path">管理员控制台</div>
           <div class="tools">
-            <button class="icon-btn" @click="toggleCode">{{ codeCollapsed? '▸ 展开预览':'▾ 收起预览' }}</button>
+            <button class="icon-btn" @click="toggleCode" title="收起面板"><RightOutlined /></button>
           </div>
         </div>
-        <div class="code-view" style="padding: 20px; overflow-y: auto;">
-          <h2>管理员控制台</h2>
-          <p>欢迎使用管理员功能。您可以查看所有用户及其项目信息。</p>
-          
-          <div class="admin-stats" v-if="users.length > 0">
-            <h3>系统统计</h3>
-            <ul>
-              <li>总用户数: {{ users.length }}</li>
-              <li>总项目数: {{ totalProjects }}</li>
-            </ul>
+        <div class="code-view" style="padding: 24px; overflow-y: auto;">
+          <h2 class="page-title">管理员控制台</h2>
+          <p class="page-desc">欢迎使用管理员功能。您可以查看所有用户及其项目信息。</p>
+
+          <div class="admin-stats panel" v-if="users.length > 0">
+            <div class="panel-title strong"><span>系统统计</span></div>
+            <div class="stat-grid">
+              <div class="stat-item"><div class="stat-num">{{ users.length }}</div><div class="stat-label">总用户数</div></div>
+              <div class="stat-item"><div class="stat-num">{{ totalProjects }}</div><div class="stat-label">总项目数</div></div>
+            </div>
           </div>
-          
+
           <div class="user-list" v-if="users.length > 0">
-            <h3>用户列表</h3>
-            <div v-for="user in users" :key="user.username" class="user-card">
+            <h3 class="section-heading">用户列表</h3>
+            <div v-for="user in users" :key="user.username" class="panel user-card">
               <div class="user-header" @click="toggleUserDetails(user.username)">
-                <h4>用户: {{ user.username }}</h4>
-                <span class="toggle-icon">{{ expandedUsers[user.username] ? '▼' : '▶' }}</span>
+                <span class="user-name"><UserOutlined class="user-icon" />{{ user.username }}</span>
+                <span class="toggle-icon">
+                  <DownOutlined v-if="expandedUsers[user.username]" /><RightOutlined v-else />
+                </span>
               </div>
-              
+
               <div v-if="expandedUsers[user.username]" class="user-details">
                 <div class="user-info">
                   <p>手机号: {{ user.telphone }}</p>
@@ -67,16 +68,16 @@
                   <p>标签数: {{ user.numTag }}</p>
                   <p>标注关系数: {{ user.numRelation }}</p>
                 </div>
-                
+
                 <div class="user-projects" v-if="user.projects && user.projects.length > 0">
                   <h5>项目列表</h5>
                   <div v-for="project in user.projects" :key="project.id" class="project-item">
                     <div class="project-info">
                       <span>{{ project.name }}</span>
-                      <small style="color: #999; margin-left: 10px;">路径: {{ project.path }}</small>
+                      <small class="project-path">路径: {{ project.path }}</small>
                     </div>
                     <div class="project-actions">
-                      <button class="btn danger small" @click="deleteProject(user.username, project.id)">删除</button>
+                      <a-button danger size="small" @click="deleteProject(user.username, project.id)">删除</a-button>
                     </div>
                   </div>
                 </div>
@@ -86,7 +87,7 @@
               </div>
             </div>
           </div>
-          
+
           <div v-else class="no-users">
             <p>暂无用户数据</p>
           </div>
@@ -104,55 +105,45 @@
         </div>
       </section>
     </aside>
-    
+
     <!-- 管理员功能弹窗 -->
-    <div class="overlay" v-if="showAdminPanel" @click="closeAdminPanel"></div>
-    <div class="status-info-panel" v-if="showAdminPanel" @click.stop style="min-width: 500px; max-width: 800px;">
-      <h3>管理员控制面板</h3>
-      <div style="margin: 15px 0;">
-        <h4>用户项目管理</h4>
-        <div v-if="users.length > 0">
-          <div v-for="user in users" :key="user.username" class="admin-user-item">
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px; border: 1px solid #eee; margin-bottom: 5px; border-radius: 4px;">
-              <span>{{ user.username }} (项目数: {{ user.projects?.length || 0 }})</span>
-              <button class="btn danger small" @click="removeUser(user.username)">删除用户</button>
-            </div>
+    <a-modal v-model:open="showAdminPanel" title="管理员控制面板" :footer="null" width="560px" @cancel="closeAdminPanel">
+      <h4 class="modal-sub">用户项目管理</h4>
+      <div v-if="users.length > 0" class="admin-user-list">
+        <div v-for="user in users" :key="user.username" class="admin-user-item">
+          <div class="admin-user-head">
+            <span>{{ user.username }} (项目数: {{ user.projects?.length || 0 }})</span>
+            <a-button danger size="small" @click="removeUser(user.username)">删除用户</a-button>
           </div>
         </div>
-        <div v-else>
-          <p>暂无用户数据</p>
-        </div>
       </div>
-      <div style="text-align: right; margin-top: 15px;">
-        <button class="btn secondary" @click="closeAdminPanel">关闭</button>
+      <div v-else>
+        <p>暂无用户数据</p>
       </div>
-    </div>
-    
+      <div class="modal-footer-row">
+        <a-button @click="closeAdminPanel">关闭</a-button>
+      </div>
+    </a-modal>
+
     <!-- 删除项目确认弹窗 -->
-    <div v-if="showDeleteConfirm" class="overlay" @click="hideDeleteConfirm"></div>
-    <div v-if="showDeleteConfirm" class="confirm-modal" @click.stop>
-      <div class="modal-content">
-        <h3>确认删除项目</h3>
-        <p>确定要删除用户 "{{ deleteUser }}" 的项目 "{{ deleteProjectName }}" 吗？</p>
-        <div class="modal-actions">
-          <button class="btn secondary" @click="hideDeleteConfirm">取消</button>
-          <button class="btn danger" @click="confirmDeleteProject">确认删除</button>
-        </div>
-      </div>
-    </div>
+    <a-modal v-model:open="showDeleteConfirm" title="确认删除项目" ok-text="确认删除" ok-type="danger" @ok="confirmDeleteProject">
+      <p>确定要删除用户 "{{ deleteUser }}" 的项目 "{{ deleteProjectName }}" 吗？</p>
+    </a-modal>
   </div>
 </template>
 
 <script>
-import { defineComponent, ref, reactive } from "vue";
+import { defineComponent, ref, reactive, computed } from "vue";
 import HeaderNav from "@/components/HeaderNav.vue";
-import { getData } from "@/api/webget";
-import { postData } from "@/api/webpost";
-import path from "@/api/path.js";
+import {
+  BulbFilled, BulbOutlined, ReloadOutlined, TeamOutlined, RightOutlined,
+  DownOutlined, UserOutlined
+} from "@ant-design/icons-vue";
 import message from "ant-design-vue/es/message";
+import { Modal } from "ant-design-vue";
 
 export default defineComponent({
-  components: { HeaderNav },
+  components: { HeaderNav, BulbFilled, BulbOutlined, ReloadOutlined, TeamOutlined, RightOutlined, DownOutlined, UserOutlined },
   setup() {
     // 模拟用户数据
     const users = ref([
@@ -190,7 +181,7 @@ export default defineComponent({
         ]
       }
     ]);
-    
+
     const expandedUsers = reactive({});
     const showAdminPanel = ref(false);
     const showDeleteConfirm = ref(false);
@@ -202,30 +193,30 @@ export default defineComponent({
       { id: 2, message: "加载用户数据" },
       { id: 3, message: "管理员登录" }
     ]);
-    
+
     // UI 控制
     const leftCollapsed = ref(false);
     const codeCollapsed = ref(false);
     const chatOnly = ref(false);
-    const theme = ref('light');
-    
+    const theme = ref(localStorage.getItem('theme') || 'light');
+
     // 计算总项目数
     const totalProjects = computed(() => {
       return users.value.reduce((total, user) => total + (user.projects?.length || 0), 0);
     });
-    
+
     // 切换用户详情显示/隐藏
     function toggleUserDetails(username) {
       expandedUsers[username] = !expandedUsers[username];
     }
-    
+
     // 加载用户数据
     function loadUserData() {
       // 模拟加载数据
       message.info('刷新用户数据...');
       // 实际应用中这里会调用API
     }
-    
+
     // 删除项目
     function deleteProject(username, projectId) {
       deleteUser.value = username;
@@ -240,7 +231,7 @@ export default defineComponent({
       }
       showDeleteConfirm.value = true;
     }
-    
+
     // 确认删除项目
     function confirmDeleteProject() {
       // 从用户项目列表中移除项目
@@ -250,10 +241,10 @@ export default defineComponent({
         message.success(`项目 "${deleteProjectName.value}" 已删除`);
         logs.value.unshift({ id: Date.now(), message: `删除了用户 ${deleteUser.value} 的项目 ${deleteProjectName.value}` });
       }
-      
+
       hideDeleteConfirm();
     }
-    
+
     // 隐藏删除确认弹窗
     function hideDeleteConfirm() {
       showDeleteConfirm.value = false;
@@ -261,43 +252,49 @@ export default defineComponent({
       deleteProjectId.value = '';
       deleteProjectName.value = '';
     }
-    
-    // 删除用户
+
+    // 删除用户（原生 confirm 替换为 Modal.confirm）
     function removeUser(username) {
-      if (confirm(`确定要删除用户 "${username}" 吗？此操作不可逆。`)) {
-        // 从用户列表中移除用户
-        const index = users.value.findIndex(u => u.username === username);
-        if (index !== -1) {
-          users.value.splice(index, 1);
-          message.success(`用户 "${username}" 已删除`);
-          logs.value.unshift({ id: Date.now(), message: `删除了用户 ${username}` });
+      Modal.confirm({
+        title: '删除用户',
+        content: `确定要删除用户 "${username}" 吗？此操作不可逆。`,
+        okText: '删除',
+        okType: 'danger',
+        onOk: () => {
+          const index = users.value.findIndex(u => u.username === username);
+          if (index !== -1) {
+            users.value.splice(index, 1);
+            message.success(`用户 "${username}" 已删除`);
+            logs.value.unshift({ id: Date.now(), message: `删除了用户 ${username}` });
+          }
         }
-      }
+      });
     }
-    
+
     // 关闭管理员面板
     function closeAdminPanel() {
       showAdminPanel.value = false;
     }
-    
+
     // UI 控制函数
     function toggleLeft() {
       leftCollapsed.value = !leftCollapsed.value;
     }
-    
+
     function toggleCode() {
       codeCollapsed.value = !codeCollapsed.value;
     }
-    
+
     function toggleChatOnly() {
       chatOnly.value = !chatOnly.value;
     }
-    
+
     function toggleTheme() {
       theme.value = theme.value === 'light' ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', theme.value);
+      localStorage.setItem('theme', theme.value);
     }
-    
+
     return {
       users,
       expandedUsers,
@@ -325,396 +322,68 @@ export default defineComponent({
       toggleTheme
     };
   },
-  computed: {
-    totalProjects() {
-      return this.users.reduce((total, user) => total + (user.projects?.length || 0), 0);
-    }
-  }
 });
 </script>
 
 <style scoped>
-.app {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: 320px 1fr 320px;
-  grid-template-rows: auto 1fr;
-  background: #f5f5f5;
-}
+.panel-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 
-header.topbar {
-  grid-column: 1 / -1;
-  height: 70px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  background: #ffffff;
-  border-bottom: 1px solid #e8e8e8;
-  position: sticky;
-  top: 0;
-  z-index: 100;
-}
+.page-title { margin: 0 0 6px; font-size: 20px; font-weight: 700; color: var(--text); }
+.page-desc { color: var(--muted); margin: 0 0 20px; }
+.section-heading { font-size: 15px; color: var(--text); margin: 20px 0 10px; }
+.user-icon { color: var(--muted); margin-right: 8px; }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-}
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
+.stat-item { text-align: center; }
+.stat-num { font-size: 26px; font-weight: 700; color: var(--primary); }
+.stat-label { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-.logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 6px;
-  background: #333;
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: bold;
-}
-
-.title {
-  font-size: 18px;
-  font-weight: 500;
-  color: #333;
-}
-
-.top-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.btn {
-  padding: 8px 16px;
-  border: 1px solid #d9d9d9;
-  border-radius: 4px;
-  background: #fff;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
-}
-
-.btn:hover {
-  border-color: #40a9ff;
-  color: #40a9ff;
-}
-
-.btn.primary {
-  background: #1890ff;
-  color: white;
-  border-color: #1890ff;
-}
-
-.btn.primary:hover {
-  background: #40a9ff;
-  border-color: #40a9ff;
-}
-
-.btn.secondary {
-  background: #f0f0f0;
-  color: #333;
-  border-color: #d9d9d9;
-}
-
-.btn.secondary:hover {
-  background: #e6e6e6;
-}
-
-.btn.danger {
-  background: #ff4d4f;
-  color: white;
-  border-color: #ff4d4f;
-}
-
-.btn.danger:hover {
-  background: #ff7875;
-  border-color: #ff7875;
-}
-
-.btn.ghost {
-  background: transparent;
-  border: 1px solid transparent;
-  color: #666;
-}
-
-.btn.ghost:hover {
-  background: #f5f5f5;
-  border-color: #d9d9d9;
-}
-
-.btn.small {
-  padding: 4px 8px;
-  font-size: 12px;
-}
-
-.left {
-  grid-row: 2;
-  background: white;
-  border-right: 1px solid #e8e8e8;
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.center {
-  grid-row: 2;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.right {
-  grid-row: 2;
-  background: white;
-  border-left: 1px solid #e8e8e8;
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.code {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  background: white;
-}
-
-.code-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 15px;
-  border-bottom: 1px solid #e8e8e8;
-  background: #fafafa;
-}
-
-.tools {
-  display: flex;
-  gap: 10px;
-}
-
-.icon-btn {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #d9d9d9;
-  background: white;
-  cursor: pointer;
-  border-radius: 4px;
-  font-size: 14px;
-}
-
-.icon-btn:hover {
-  border-color: #1890ff;
-  color: #1890ff;
-}
-
-.code-view {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.panel-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 15px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #eee;
-}
-
-.strong {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.project-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 0;
-}
-
-.project-controls .btn {
-  width: 100%;
-  margin-bottom: 0;
-}
-
-.panel {
-  margin-bottom: 20px;
-  padding-bottom: 15px;
-  border-bottom: 1px solid #eee;
-}
-
-.admin-stats {
-  background: #e6f7ff;
-  border: 1px solid #91d5ff;
-  border-radius: 4px;
-  padding: 15px;
-  margin-bottom: 20px;
-}
-
-.admin-stats ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.admin-stats li {
-  padding: 5px 0;
-}
-
-.user-card {
-  border: 1px solid #eee;
-  border-radius: 6px;
-  margin-bottom: 10px;
-  overflow: hidden;
-}
-
+.user-card { margin-bottom: 12px; }
 .user-header {
-  background: #f8f9fa;
-  padding: 12px 15px;
+  padding: 12px 16px;
   cursor: pointer;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  transition: background 0.15s ease;
 }
+.user-header:hover { background: var(--panel-2); }
+.user-name { font-size: 14px; font-weight: 600; color: var(--text); display: inline-flex; align-items: center; }
+.toggle-icon { color: var(--muted); font-size: 12px; }
 
-.user-header:hover {
-  background: #e9ecef;
-}
+.user-details { padding: 0 16px 16px; }
+.user-info { margin-bottom: 16px; padding: 12px; background: var(--panel-2); border-radius: var(--radius-s); }
+.user-info p { margin: 4px 0; font-size: 13px; color: var(--text-secondary); }
 
-.user-header h4 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.toggle-icon {
-  font-size: 12px;
-}
-
-.user-details {
-  padding: 15px;
-  background: #fff;
-}
-
-.user-info {
-  margin-bottom: 15px;
-  padding: 10px;
-  background: #f9f9f9;
-  border-radius: 4px;
-}
-
-.user-info p {
-  margin: 5px 0;
-  font-size: 14px;
-  color: #555;
-}
-
-.user-projects {
-  margin-top: 15px;
-}
-
-.user-projects h5 {
-  margin: 0 0 10px 0;
-  padding-bottom: 5px;
-  border-bottom: 1px solid #eee;
-}
-
+.user-projects h5 { margin: 0 0 10px 0; font-size: 13px; color: var(--muted); }
 .project-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px;
-  border: 1px solid #eee;
-  border-radius: 4px;
-  margin-bottom: 5px;
-  background: #f9f9f9;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  margin-bottom: 6px;
+  background: var(--panel);
+}
+.project-info { flex: 1; display: flex; flex-direction: column; }
+.project-path { color: var(--faint); margin-top: 2px; }
+.project-actions { display: flex; gap: 6px; }
+
+.no-projects, .no-users { padding: 16px; text-align: center; color: var(--faint); }
+
+.log-content { max-height: 300px; overflow-y: auto; padding: 12px; }
+.log-item { padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+
+.modal-sub { margin: 4px 0 12px; font-size: 14px; color: var(--text); }
+.modal-footer-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.admin-user-list { display: flex; flex-direction: column; gap: 8px; }
+.admin-user-item { margin-bottom: 6px; }
+.admin-user-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  color: var(--text-secondary);
 }
 
-.project-info {
-  flex: 1;
-}
-
-.project-actions {
-  display: flex;
-  gap: 5px;
-}
-
-.no-projects, .no-users {
-  padding: 15px;
-  text-align: center;
-  color: #999;
-}
-
-.log-content {
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.log-item {
-  padding: 5px 0;
-  border-bottom: 1px solid #eee;
-  font-size: 12px;
-  color: #666;
-}
-
-.admin-user-item {
-  margin-bottom: 10px;
-}
-
-/* 重用Preview.vue中的样式 */
-.status-info-panel {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  background: white;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  padding: 20px;
-  z-index: 1000;
-  min-width: 300px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-  max-height: 80vh;
-  overflow-y: auto;
-}
-
-.overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0,0,0,0.5);
-  z-index: 999;
-}
-
-.confirm-modal {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  background: white;
-  border-radius: 8px;
-  width: 400px;
-  max-width: 90vw;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  z-index: 1001;
-  padding: 20px;
-}
-
-.modal-content h3 {
-  margin-top: 0;
-  margin-bottom: 15px;
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 20px;
-}
+.icon-btn :deep(.anticon) { font-size: 13px; }
 </style>

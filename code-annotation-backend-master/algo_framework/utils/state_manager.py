@@ -1,11 +1,27 @@
 from algo_framework.utils.rela_path import resource_path
 
 import json
+import os
 import pickle
+import shutil
+import tempfile
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from json import JSONEncoder
 from datetime import datetime, date
+
+
+def _atomic_copy(src: Path, dst: Path) -> None:
+    """将 src 原子性地复制到 dst（临时文件 + replace，跨平台，无需符号链接权限）。"""
+    with open(src, "rb") as f_src:
+        fd, tmp_path = tempfile.mkstemp(dir=dst.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f_dst:
+                shutil.copyfileobj(f_src, f_dst)
+            os.replace(tmp_path, str(dst))
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
 
 class AgentStateEncoder(JSONEncoder):
@@ -63,11 +79,9 @@ class StateManager:
                 with open(filepath, "wb") as f:
                     pickle.dump(state, f)
 
-            # 更新最新状态引用
+            # 更新最新状态引用（用文件副本代替符号链接，兼容 Windows/无权限环境）
             latest_path = self.storage_path / f"{agent_id}_latest.{format_type}"
-            if latest_path.exists():
-                latest_path.unlink()
-            latest_path.symlink_to(filename)
+            _atomic_copy(filepath, latest_path)
 
             return str(filepath)
 

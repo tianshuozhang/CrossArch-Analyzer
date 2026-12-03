@@ -1,6 +1,7 @@
 from algo_framework.utils.state_manager import StateManager
 from algo_framework.utils.memory_manager import MemoryManager
 from algo_framework.utils.rela_path import resource_path
+from algo_framework.utils.llm_config import get_llm_config
 
 from langchain_openai import ChatOpenAI
 from langchain_classic.memory import ConversationBufferWindowMemory
@@ -9,36 +10,38 @@ from langchain_core.messages import BaseMessage
 from typing import List
 
 
-class report_Agent:
+class BaseLLMAgent:
+    """report_Agent / rewrite_Agent 共用的 LLM 构建逻辑"""
+
+    def _build_llm(self, temperature: float | None = None) -> ChatOpenAI:
+        config = get_llm_config()
+        if temperature is not None:
+            config["temperature"] = temperature
+        return ChatOpenAI(**config)
+
+
+class report_Agent(BaseLLMAgent):
     def __init__(self, system_prompt: str, agent_id: str = "orchestrator_001"):
         self.system_prompt = system_prompt
 
-        llm_config = {
-            "model": "deepseek-v3:671b",  # 模型名称
-            "openai_api_key": "a21f78197ba7ada844c0479eb42459cf7be1a5cde7b57bc080e1123836654b23",
-            "openai_api_base": "https://uni-api.cstcloud.cn/v1",
-            "temperature": 0.2,
-        }
-        self.llm = ChatOpenAI(**llm_config)
+        self.llm = self._build_llm()
         self.state_manager = StateManager()
-        # 1. 长期/事实记忆 (保留您的自定义 MemoryManager)
-        # 负责存储分析结果、架构模式等结构化数据，用于语义检索。
+        # 分层记忆：
+        # 1. 长期/项目知识库 (MemoryManager)：分析结果等结构化数据，语义检索
         self.long_term_knowledge = MemoryManager(
             model_name=resource_path("../models/all-MiniLM-L6-v2")
         )
 
-        # 2. 短期/会话记忆 (使用 LangChain ConversationBufferWindowMemory)
-        # 负责存储和总结用户与 Orchestrator 之间的对话历史。
+        # 2. 短期/会话记忆 (ConversationBufferWindowMemory)：当前会话的对话历史
         self.session_memory = ConversationBufferWindowMemory(
-            k=50,  # 存储最近50条消息
-            memory_key="chat_history",  # 约定键名
-            return_messages=True,  # 返回消息对象列表，便于构建 Prompt
+            k=50,
+            memory_key="chat_history",
+            return_messages=True,
         )
         self.agent_id = agent_id
-        # 当前状态
+        # 当前状态（会话记忆不做持久化，跨进程只恢复可序列化的字段）
         self.current_state = {
             "agent_id": self.agent_id,
-            "current_session": self.session_memory,
             "last_analyzed_code": None,
             "last_analysis_result": None,
             "created_time": datetime.now().isoformat(),
@@ -47,7 +50,6 @@ class report_Agent:
         self.load_agent_memories()
 
     def get_response(self, user_prompt: str) -> str:
-
         context = self.build_context(user_prompt)
         response = self.llm.invoke(
             [
@@ -76,9 +78,9 @@ class report_Agent:
         state = self.state_manager.load_state(self.agent_id, format_type, version)
         if state:
             self.current_state.update(state.get("current_state", {}))
-            print("load existing agent state")  # 加载已有状态
+            print("load existing agent state")
             return True
-        print("initialize new agent state")  # 初始化新状态
+        print("initialize new agent state")
         return False
 
     def load_agent_memories(self, version: str = "latest", format_type: str = "json"):
@@ -98,29 +100,27 @@ class report_Agent:
         return self.state_manager.save_state(self.agent_id, state_to_save, format_type)
 
     def build_context(self, user_prompt: str) -> str:
+        """构建分层记忆上下文：会话历史 + 长期记忆摘要 + 相关记忆"""
         memory_summary = self.long_term_knowledge.summarize_memories(max_tokens=3000)
         relevant_memories = self.long_term_knowledge.retrieve_relevant_memories(
-            user_prompt,  # 使用语义更丰富的查询
+            user_prompt,
             memory_type="analysis_result",
-            top_k=3,  # 限制数量，保证相关性[5](@ref)
+            top_k=3,
         )
         context_parts = []
         history_vars = self.session_memory.load_memory_variables({})
         chat_history_messages: List[BaseMessage] = history_vars.get("chat_history", [])
 
         if chat_history_messages:
-            # 将 LangChain 的 Message 对象列表格式化为 Prompt 字符串
             formatted_history = "\n".join(
                 [
                     f"[{msg.type.capitalize()}]: {msg.content}"
                     for msg in chat_history_messages
                 ]
             )
-
             context_parts.append("【会话历史摘要】")
             context_parts.append(formatted_history)
             context_parts.append("###")
-        # 长期记忆：将记忆摘要和相关记忆整合为上下文
         context_parts.append("【长期记忆摘要】")
         context_parts.append(memory_summary)
         context_parts.append("###")
@@ -138,17 +138,10 @@ class report_Agent:
         )
 
 
-class rewrite_Agent:
+class rewrite_Agent(BaseLLMAgent):
     def __init__(self, system_prompt: str, agent_id: str = "orchestrator_001"):
         self.system_prompt = system_prompt
-
-        llm_config = {
-            "model": "deepseek-v3:671b",  # 模型名称
-            "openai_api_key": "a21f78197ba7ada844c0479eb42459cf7be1a5cde7b57bc080e1123836654b23",
-            "openai_api_base": "https://uni-api.cstcloud.cn/v1",
-            "temperature": 0.2,
-        }
-        self.llm = ChatOpenAI(**llm_config)
+        self.llm = self._build_llm()
 
     def get_response(self, user_prompt: str) -> str:
 
