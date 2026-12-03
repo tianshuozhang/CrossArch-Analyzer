@@ -80,10 +80,14 @@ function apiAxios(method, url, headers, params, success, failure) {
         window.location.href = "/login";
         return;
       }
-      if (err) {
-        window.alert("api error, HTTP CODE: " + (res && res.status));
+      // 4xx/5xx：把后端返回的 {state, description} 传给 failure 回调，
+      // 由调用方展示具体错误（不再弹笼统 alert）
+      if (failure) {
+        failure(res && res.data);
+      } else if (err && !res) {
+        // 网络层错误（后端不可达等）
+        console.error("api error:", err);
       }
-      if (failure) failure(res && res.data);
     });
 }
 
