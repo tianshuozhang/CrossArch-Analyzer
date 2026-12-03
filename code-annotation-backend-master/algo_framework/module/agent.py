@@ -13,6 +13,9 @@ from typing import List
 class BaseLLMAgent:
     """report_Agent / rewrite_Agent 共用的 LLM 构建逻辑"""
 
+    # ReAct-lite 工具环上限（防 LLM 无限调工具烧 token）
+    MAX_TOOL_ROUNDS = 3
+
     def _build_llm(self, temperature: float | None = None) -> ChatOpenAI:
         config = get_llm_config()
         if temperature is not None:
@@ -26,8 +29,18 @@ class BaseLLMAgent:
             config["http_client"] = http_client
         return ChatOpenAI(**config)
 
+    # ReAct-lite 工具环上限（防 LLM 无限调工具烧 token）
+    MAX_TOOL_ROUNDS = 3
 
-class report_Agent(BaseLLMAgent):
+
+class MemoryAgent(BaseLLMAgent):
+    """带分层记忆的常驻 agent（改进④）。
+
+    - 会话记忆（ConversationBufferWindowMemory）：当前进程内的对话历史
+    - 长期知识库（MemoryManager/faiss）：跨进程的项目知识，语义检索
+    report_Agent 是它的历史别名（报告生成场景）。
+    """
+
     def __init__(self, system_prompt: str, agent_id: str = "orchestrator_001"):
         self.system_prompt = system_prompt
 
@@ -65,20 +78,71 @@ class report_Agent(BaseLLMAgent):
                 {"role": "assistant", "content": context},
             ]
         )
-        self.current_state["last_analysis_result"] = response.content
+        self._record_turn(user_prompt, response.content)
+        return response.content
+
+    def get_response_with_tools(
+        self, user_prompt: str, ctx, max_rounds: int | None = None
+    ) -> str:
+        """ReAct-lite 工具环（改进③+④）：观察 → 调工具 → 继续回答，全程带记忆。
+
+        - 会话历史拼进首条 user 消息（LLM 能看到之前的问答）
+        - 工具结果作为对话续轮喂回
+        - 结束后把本轮 Q/A 写入会话记忆与长期知识库
+        ctx 为 llm_tools.agent_tools.ToolContext。
+        """
+        from llm_tools.agent_tools import (
+            extract_tool_call,
+            dispatch_tool,
+            get_tools_prompt,
+        )
+
+        rounds = max_rounds if max_rounds is not None else self.MAX_TOOL_ROUNDS
+        context = self.build_context(user_prompt)
+        # 会话历史 + 相关记忆作为前情提要注入
+        first_user = user_prompt
+        if context:
+            first_user = f"【前情提要】\n{context}\n\n【当前问题】\n{user_prompt}"
+        messages = [
+            {
+                "role": "system",
+                "content": self.system_prompt + "\n\n" + get_tools_prompt(),
+            },
+            {"role": "user", "content": first_user},
+        ]
+        response = self.llm.invoke(messages).content
+        for _ in range(rounds):
+            call = extract_tool_call(response)
+            if call is None:
+                break
+            tool_result = dispatch_tool(call, ctx)
+            print(f"[tool] {call.get('tool')} -> {tool_result[:80]}")
+            messages.append({"role": "assistant", "content": response})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"工具执行结果：\n{tool_result}\n请基于结果继续回答（不要再调用工具，除非确有必要）。",
+                }
+            )
+            response = self.llm.invoke(messages).content
+        self._record_turn(user_prompt, response)
+        return response
+
+    def _record_turn(self, user_prompt: str, response_content: str) -> None:
+        """把一轮 Q/A 写入会话记忆 + 长期知识库 + 状态（④）。"""
+        self.current_state["last_analysis_result"] = response_content
         self.current_state["last_analyzed_code"] = user_prompt
         self.session_memory.save_context(
-            {"input": user_prompt}, {"output": response.content}
+            {"input": user_prompt}, {"output": response_content}
         )
         self.long_term_knowledge.add_memory(
             importance=0.5,
             memory_type="analysis_result",
-            content=response.content,
+            content=response_content,
             metadata={"timestamp": datetime.now().isoformat(), "input": user_prompt},
         )
         self.save_agent_state()
         self.save_agent_memories()
-        return response.content
 
     def load_agent_state(self, version: str = "latest", format_type: str = "json"):
         """加载Agent状态"""
@@ -159,3 +223,7 @@ class rewrite_Agent(BaseLLMAgent):
             ]
         )
         return response.content
+
+
+# 历史别名：report_Agent = 带记忆的 MemoryAgent
+report_Agent = MemoryAgent

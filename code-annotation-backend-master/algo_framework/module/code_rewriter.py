@@ -35,6 +35,8 @@ class CodeRewriter:
         else:
             self.no_progress_rounds = 0
         self.history_data.append(count)
+        # 改进⑤：错误数历史供评估环（report 呈现收敛曲线）
+        task_data["error_history"] = list(self.history_data)
 
     def choose_llm_or_fallback(
         self,

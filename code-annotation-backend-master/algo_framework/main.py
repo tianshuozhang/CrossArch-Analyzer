@@ -1,7 +1,7 @@
 from algo_framework.module.prescreener import PreScreener
 from algo_framework.module.code_rewriter import CodeRewriter
 from algo_framework.module.code_analyzer import CodeAnalyzer
-from algo_framework.module.agent import report_Agent, rewrite_Agent
+from algo_framework.module.agent import MemoryAgent, report_Agent, rewrite_Agent
 
 import algo_framework.utils.project_helper as ph
 import algo_framework.utils.static_classify_tool as sct
@@ -61,7 +61,9 @@ def analyze(
     # 清理预筛选临时目录
     _cleanup_prescreen_temp(file_paths)
 
-    report = _generate_report(user_prompt, advice, file_analysis_results)
+    # 改进⑤：评估环——收集迭代修复的量化指标，拼进报告
+    eval_summary = _build_eval_summary(advice, file_analysis_results)
+    report = _generate_report(user_prompt, advice, file_analysis_results, eval_summary)
     check_and_update(task_id, 95)
 
     result = api(file_analysis_results, report)
@@ -91,19 +93,50 @@ def _map_to_original_paths(
     return ph.FileResultDict(data=new_data)
 
 
-def _generate_report(user_prompt, advice, file_analysis_results) -> str:
+def _generate_report(user_prompt, advice, file_analysis_results, eval_summary: str = "") -> str:
     """生成自然语言报告；LLM 未配置时降级为静态摘要。"""
     if is_llm_configured():
         report_Agent_instance = report_Agent(system_prompts_for_reporter)
         return report_Agent_instance.get_response(
-            f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}"
+            f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}\n\n{eval_summary}"
         )
     # 降级：无 API Key 时输出静态摘要，保证流水线路径可走通
     file_count = len(file_analysis_results.data) if file_analysis_results.data else 0
-    return (
+    base = (
         "（LLM 未配置，以下为静态摘要）\n"
         f"共分析了 {file_count} 个文件，静态分析共产生 {len(advice) if isinstance(advice, list) else 0} 条修改建议。"
     )
+    return base + ("\n" + eval_summary if eval_summary else "")
+
+
+def _build_eval_summary(advice, file_analysis_results) -> str:
+    """改进⑤：评估环——量化迭代修复效果，供报告呈现。
+
+    指标：
+    - 建议接受率：LLM 建议（非 fallback 删除）占全部 advice 的比例
+    - 标注覆盖：产出标注的文件数 / 行级标注段数
+    - 迭代历史：CodeRewriter 记录的每轮错误数（收敛曲线）
+    """
+    from algo_framework.utils.global_vars import task_data
+
+    parts = ["【迭代修复评估】"]
+    advice_list = advice if isinstance(advice, list) else []
+    llm_kept = [a for a in advice_list if a.after_pattern != "<null>"]
+    if advice_list:
+        accept_rate = len(llm_kept) / len(advice_list) * 100
+        parts.append(
+            f"- 修复建议 {len(advice_list)} 条，其中 LLM 精准修复 {len(llm_kept)} 条"
+            f"（接受率 {accept_rate:.0f}%），其余为保守删除（fallback）。"
+        )
+    if file_analysis_results is not None and file_analysis_results.data:
+        tag_total = sum(len(v) for v in file_analysis_results.data.values())
+        parts.append(
+            f"- 架构标注：{len(file_analysis_results.data)} 个文件、{tag_total} 个行级标注段。"
+        )
+    history = task_data.get("error_history")
+    if history:
+        parts.append(f"- 迭代收敛：各轮错误数 {history}。")
+    return "\n".join(parts)
 
 
 def _cleanup_prescreen_temp(file_paths: list[str]):
@@ -138,6 +171,9 @@ def ask(question: str, project_root: str = "", user_id: int | None = None):
 
     注入当前项目的上下文（关键文件内容、已有分析结果），
     并尝试让 LLM 返回结构化的 graph（ECharts option）。
+
+    改进③：接入 ReAct-lite 工具环——LLM 可调用
+    list_files/read_file/scan_errors 主动查看项目（工具见 llm_tools/agent_tools.py）。
     """
     context = ""
     if project_root or user_id is not None:
@@ -157,11 +193,30 @@ def ask(question: str, project_root: str = "", user_id: int | None = None):
             "graph": EMPTY_GRAPH,
         }
 
-    agent = rewrite_Agent(system_prompts_for_ask)
-    response = agent.get_response(user_prompt)
+    agent = _get_ask_agent()
+    # 改进③：带工具环（项目目录作为工具上下文）
+    from llm_tools.agent_tools import ToolContext
+
+    ctx = ToolContext(analysis_root=project_root or "")
+    try:
+        response = agent.get_response_with_tools(user_prompt, ctx)
+    except Exception as e:
+        print(f"工具环调用失败，退回普通调用: {type(e).__name__}")
+        response = agent.get_response(user_prompt)
 
     graph = _extract_graph(response)
     return {"response": response, "graph": graph}
+
+
+# 改进④：ask 的常驻 agent（模块级单例——会话记忆跨 ask 调用保留）
+_ask_agent_instance = None
+
+
+def _get_ask_agent() -> "MemoryAgent":
+    global _ask_agent_instance
+    if _ask_agent_instance is None:
+        _ask_agent_instance = MemoryAgent(system_prompts_for_ask)
+    return _ask_agent_instance
 
 
 _GRAPH_JSON_PATTERN = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
