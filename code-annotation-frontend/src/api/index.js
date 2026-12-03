@@ -4,12 +4,25 @@ function toType(obj) {
   return {}.toString.call(obj).match(/\s([a-zA-Z]+)/)[1].toLowerCase();
 }
 
+function isPlainObject(o) {
+  return (
+    o !== null &&
+    typeof o === "object" &&
+    (Object.getPrototypeOf(o) === Object.prototype || Object.getPrototypeOf(o) === null)
+  );
+}
+
 function filterNull(o) {
+  // 只处理普通对象；URLSearchParams / FormData 实例直接跳过
+  // （for...in 会遍历 URLSearchParams 的方法名 size/append 等，
+  //  把请求体毁成 size=2&append=function... —— 曾导致登录全部 400）
+  if (!isPlainObject(o)) {
+    return o;
+  }
   for (var key in o) {
     if (o[key] === null) {
       delete o[key];
-    }
-    if (toType(o[key]) === "string") {
+    } else if (toType(o[key]) === "string") {
       o[key] = o[key].trim();
     } else if (toType(o[key]) === "object") {
       o[key] = filterNull(o[key]);
@@ -39,10 +52,16 @@ function apiAxios(method, url, headers, params, success, failure) {
   if (params) {
     params = filterNull(params);
     if (params instanceof FormData) {
+      // FormData 原样传（axios 走 multipart）
+      data = params;
+    } else if (params instanceof URLSearchParams) {
+      // URLSearchParams 原样传（axios 走 x-www-form-urlencoded）
       data = params;
     } else if (method === "POST" || method === "PUT") {
+      // 普通对象 → 手动转 URLSearchParams（用 Object.keys，
+      // 避免 for...in 遍历原型链方法的坑）
       const fd = new URLSearchParams();
-      for (const key in params) {
+      for (const key of Object.keys(params)) {
         if (params[key] !== undefined && params[key] !== null) {
           fd.append(key, params[key]);
         }
