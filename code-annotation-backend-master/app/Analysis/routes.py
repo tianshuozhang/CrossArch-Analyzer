@@ -1,6 +1,6 @@
 from app.Analysis import Analysis
 from flask import jsonify, request, send_file
-import shutil, json, time
+import os, shutil, json, time
 
 
 from utils.token import token_required
@@ -237,6 +237,8 @@ def fetch(user_id: int):
                 ),
                 404,
             )
+        # 先清该文件旧标注再写入（避免重复分析后标注段叠加）
+        relation_db.delete_relations_by_file_id(file_id, project_id)
         for tag_data_item in file_tag_data_item["tag_data"]:
             relation_db.add_relation(
                 start=tag_data_item["start"],
@@ -307,12 +309,19 @@ def analysis(user_id: int):
     project_id = int(project_id)
 
     # === 2. 将项目复制到analysis目录下，如果是当前项目，就复制，如果是其他项目，就解压 ===
+    # 约定：任务工作目录 = analysis/<task_id>/content/（与 open 目录结构一致，
+    # 线程侧 path_dir_analysis_content 读取的就是这里）
     task_id = task_db.add_task(project_id)
     opened_project_id = user_db.get_opened_project_id(user_id=user_id)
     analysis_project_root = path_dir_analysis_task(user_id, task_id)
+    content_root = path_dir_analysis_content(user_id, task_id)
     if opened_project_id == project_id:
-        shutil.copytree(path_dir_open_content(user_id=user_id), analysis_project_root)
+        # 当前打开的项目：open/content 里的内容直接复制为 content/
+        # （copytree 要求目标目录不存在，因此不预建）
+        shutil.copytree(path_dir_open_content(user_id=user_id), content_root)
     else:
+        # 未打开的项目：zip 里的内容在 content/ 前缀下，
+        # 直接解压到任务根 —— zip 的 content/ 即任务 content/（无需搬移）
         zip_extract_file_to(
             src_zip_path=path_file_save_zip(user_id, project_id),
             dst_dir_path=analysis_project_root,

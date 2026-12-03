@@ -475,6 +475,7 @@ export default {
       isAnalyzing: false,
       projects: [],
       selectedProject: null,
+      currentProjectId: null, // 当前打开的项目ID（分析流水线用）
       statusInterval: null,
       isEditing: false,         // 是否处于编辑模式
       statType: 'architecture', // 统计类型，默认为架构统计
@@ -791,41 +792,100 @@ export default {
         }, 100);
 
         const base = (this.apiBase || '').replace(/\+$/, '')
-        const fd = new FormData()
-        const ext = (codeId.split('.').pop() || 'c').toLowerCase()
-        fd.append('userId', this.userId || 'demo')
-        fd.append('codeId', codeId)
-        fd.append('code', codeText || '')
-        fd.append('language', ['c','h','cpp','cc','cxx','py','js','ts','java','go','rs'].includes(ext) ? ext : 'c')
-        fd.append('prompt', this.inputText || '')
-        if (!this.inputText){
-          const r = await fetch(base + '/Analysis/analyze', { method: 'POST', body: fd })
+
+        if (!this.inputText) {
+          // ============ 项目级分析：走真实后端三步流水线 ============
+          if (!this.currentProjectId) {
+            clearInterval(analysisInterval);
+            this.toast('请先上传或打开一个项目，再进行分析');
+            this.isAnalyzing = false;
+            return false;
+          }
+          // 1. 启动分析任务
+          const startFd = new FormData()
+          startFd.append('project_id', this.currentProjectId)
+          const startRes = await fetch(base + '/Analysis/analysis', {
+            method: 'POST', body: startFd, headers: this._authHeaders()
+          })
+          if (!startRes || !startRes.ok) {
+            clearInterval(analysisInterval);
+            this.toast('启动分析失败（请重新登录后重试）');
+            this.isAnalyzing = false;
+            return false;
+          }
+          const start = await startRes.json().catch(() => null)
+          if (!start || start.state !== 'success' || !start.rst || !start.rst.task_id) {
+            clearInterval(analysisInterval);
+            this.toast(start && start.description || '启动分析失败');
+            this.isAnalyzing = false;
+            return false;
+          }
+          const taskId = start.rst.task_id
+          // 2. 轮询进度（最长 10 分钟）
+          let progress = 0, lastProgress = 0
+          const pollStart = Date.now()
+          while (progress < 100) {
+            await new Promise(r => setTimeout(r, 2000))
+            const pr = await fetch(base + '/Analysis/progress?task_id=' + taskId, { headers: this._authHeaders() })
+            if (!pr.ok) { break }
+            const pd = await pr.json().catch(() => null)
+            if (!pd || pd.state !== 'success') { break }
+            progress = (pd.rst && pd.rst.progress) || 0
+            if (progress < 0) { // -1 = 任务异常
+              break
+            }
+            this.analysisProgress = Math.max(0, Math.min(95, progress))
+            if (Date.now() - pollStart > 600000) { break }
+          }
           clearInterval(analysisInterval);
           this.analysisProgress = 100;
-          if (!r || !r.ok) {
-            this.toast('后端分析失败，保留未标注预览');
+          if (progress < 100) {
+            this.toast('分析超时或失败，请稍后重试');
             this.isAnalyzing = false;
-            return false
+            return false;
           }
-          const data = await r.json().catch(() => null)
-          if (!data || data.state !== 'success' || !data.rst) {
-            this.toast('后端分析失败，保留未标注预览');
+          // 3. 取结果
+          const fetchFd = new FormData()
+          fetchFd.append('project_id', this.currentProjectId)
+          fetchFd.append('task_id', taskId)
+          fetchFd.append('file_path', this.selectedFilePath || '')
+          const fr = await fetch(base + '/Analysis/fetch', {
+            method: 'POST', body: fetchFd, headers: this._authHeaders()
+          })
+          if (!fr || !fr.ok) {
+            this.toast('获取分析结果失败');
             this.isAnalyzing = false;
-            return false
+            return false;
           }
-          const { reply, annotations, report, stats, codeContent } = data.rst
-          this.lastReply = reply || ''
-          this.applyAnnotations(this.selectedFilePath, annotations || [])
-          this.reportData = report || null
-          this.serverStats = stats || null
-
-          // 如果后端返回了完整的代码内容，也要同步更新
-          if (codeContent) {
-            this.updateCodeFromBackend(this.selectedFilePath, codeContent)
+          const data = await fr.json().catch(() => null)
+          if (!data || data.state !== 'success') {
+            this.toast(data && data.description || '获取分析结果失败');
+            this.isAnalyzing = false;
+            return false;
           }
+          const fd2 = (data.rst && data.rst.file_data) || {}
+          const tags = fd2.tag_data || []
+          // 把行级架构标注渲染到当前文件（applyAnnotations 接收 {line, tags} 格式）
+          if (tags.length && this.selectedFilePath) {
+            const annotations = []
+            tags.forEach(t => {
+              for (let line = t.start; line <= t.end; line++) {
+                annotations.push({ line, tags: (t.arch_names || []).filter(n => n && n !== 'irrelevant') })
+              }
+            })
+            if (annotations.length) {
+              this.applyAnnotations(this.selectedFilePath, annotations)
+              this.$nextTick(() => Prism.highlightAll())
+            }
+          }
+          this.lastReply = tags.length
+            ? '分析完成：已获取标注结果' : '分析完成（该项目文件无架构标注）'
+          this.toast('分析完成');
+          this.isAnalyzing = false;
+          return true;
         }
-        else{
-          // 聊天走真实后端 Analysis/ask（form: question）
+        else {
+          // ============ 聊天问答：Analysis/ask ============
           const askFd = new FormData()
           askFd.append('question', this.inputText || '')
           const r = await fetch(base + '/Analysis/ask', { method: 'POST', body: askFd, headers: this._authHeaders() })
@@ -1067,7 +1127,8 @@ export default {
         if (response.state === 'success') {
           this.toast(`项目 ${this.selectedProject.name} 已打开`);
           this.showProjectModal = false;
-          // 这里可能需要更新文件树等界面内容
+          // 记录当前打开的项目（供分析流水线使用）
+          this.currentProjectId = this.selectedProject.id;
         } else {
           this.toast(response.description || '打开项目失败');
         }
@@ -1161,6 +1222,10 @@ export default {
 
               if (response.state === 'success') {
                 this.toast(`项目 ${file.name} 上传成功`);
+                // 记录当前项目（后端上传后已自动打开该项目）
+                if (response.rst && response.rst.project_id) {
+                  this.currentProjectId = response.rst.project_id;
+                }
                 await this.loadProjects();
               } else {
                 this.toast(response.description || `项目 ${file.name} 上传失败`);

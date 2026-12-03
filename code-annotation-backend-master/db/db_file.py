@@ -55,9 +55,9 @@ class FileDB(DBc):
         return self.cursor.lastrowid
 
     def get_file_id_by_file_path(self, file_path: str, project_id: int) -> int | None:
-        """根据文件路径获取文件ID"""
-        sql = "SELECT id FROM files WHERE path = %s"
-        self.execute(sql, (file_path,))
+        """根据文件路径获取文件ID（按项目过滤）"""
+        sql = "SELECT id FROM files WHERE path = %s AND project_id = %s"
+        self.execute(sql, (file_path, project_id))
         result = self.cursor.fetchone()
         return result["id"] if result else None
 
