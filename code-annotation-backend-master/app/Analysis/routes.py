@@ -125,19 +125,10 @@ def ask(user_id: int):
 
     # === 2. 获取当前打开的项目路径 ===
     opened_project_id = user_db.get_opened_project_id(user_id)
-    if not opened_project_id:
-        return (
-            jsonify(
-                {
-                    "state": "failed",
-                    "description": "请先打开一个项目",
-                    "rst": {},
-                }
-            ),
-            400,
-        )
 
     # === 3. 启动分析任务 ===
+    # 没有打开项目时降级为通用问答（ask() 内部注入空上下文），
+    # 而不是拒绝 —— 前端聊天在没有项目时也能问通用架构问题
     answer = execute_ask(question, user_id)
 
     # === 4. 答案中，如果graph非空，那么保存graph到打开目录里 ===

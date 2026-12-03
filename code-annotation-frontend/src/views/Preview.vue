@@ -822,25 +822,32 @@ export default {
           }
           const taskId = start.rst.task_id
           // 2. 轮询进度（最长 10 分钟）
-          let progress = 0, lastProgress = 0
+          let progress = 0, pollError = ''
           const pollStart = Date.now()
           while (progress < 100) {
             await new Promise(r => setTimeout(r, 2000))
             const pr = await fetch(base + '/Analysis/progress?task_id=' + taskId, { headers: this._authHeaders() })
-            if (!pr.ok) { break }
+            if (!pr.ok) {
+              if (pr.status === 401) { pollError = '登录已过期，请重新登录' }
+              break
+            }
             const pd = await pr.json().catch(() => null)
             if (!pd || pd.state !== 'success') { break }
             progress = (pd.rst && pd.rst.progress) || 0
             if (progress < 0) { // -1 = 任务异常
+              pollError = '分析任务执行失败（LLM/网络异常），请重试'
               break
             }
             this.analysisProgress = Math.max(0, Math.min(95, progress))
-            if (Date.now() - pollStart > 600000) { break }
+            if (Date.now() - pollStart > 600000) {
+              pollError = '分析超时（10 分钟），请稍后重试'
+              break
+            }
           }
           clearInterval(analysisInterval);
           this.analysisProgress = 100;
           if (progress < 100) {
-            this.toast('分析超时或失败，请稍后重试');
+            this.toast(pollError || '分析超时或失败，请稍后重试');
             this.isAnalyzing = false;
             return false;
           }
@@ -898,7 +905,13 @@ export default {
           }
           const data = await r.json().catch(() => null)
           if (!data || data.state !== 'success' || !data.rst) {
-            this.toast('后端分析失败，保留未标注预览');
+            // 优先展示后端返回的具体错误（如 token 过期/未打开项目等）
+            const desc = (data && data.description) || ''
+            if (r.status === 401) {
+              this.toast('登录已过期，请重新登录');
+            } else {
+              this.toast(desc ? `问答失败：${desc}` : '问答请求失败，请稍后重试');
+            }
             this.isAnalyzing = false;
             return false
           }
