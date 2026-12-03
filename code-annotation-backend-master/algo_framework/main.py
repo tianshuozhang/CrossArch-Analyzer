@@ -16,6 +16,7 @@ from llm_tools.task import check_and_update
 from llm_tools.project_context import get_project_context
 
 import json
+import os
 import re
 import shutil
 
@@ -52,7 +53,8 @@ def analyze(
             *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
         )
         check_and_update(task_id, 80)
-        file_analysis_results = ph.modify_file_path(
+        # 把临时目录下的 file_path 映射回原项目里的相对路径
+        file_analysis_results = _map_to_original_paths(
             file_analysis_results, file_paths, orig_file_paths, project_root
         )
 
@@ -64,6 +66,29 @@ def analyze(
 
     result = api(file_analysis_results, report)
     return result
+
+
+def _map_to_original_paths(
+    file_analysis_results, file_paths, orig_file_paths, project_root: str
+):
+    """将分析结果里临时目录的 file_path 映射回原项目的相对路径。
+
+    PreScreener 返回 orig_file_paths（原项目绝对路径）与 file_paths（临时目录路径）
+    一一对应；映射回原项目绝对路径后再剥离 project_root 前缀，
+    得到项目内相对路径（fetch 时 get_file_id_by_file_path 使用的契约形式）。
+    """
+    mapping = dict(zip(file_paths, orig_file_paths))
+    # prescreen 内部对 project_root 做了 resolve()，这里同样 resolve 后再剥前缀，
+    # 避免 Windows 短路径/盘符大小写差异导致前缀匹配失败
+    root_str = os.path.realpath(str(project_root))
+    new_data = {}
+    for key, value in file_analysis_results.data.items():
+        orig = mapping.get(key, key)
+        orig_str = os.path.realpath(str(orig))
+        if orig_str.startswith(root_str + os.sep):
+            orig_str = orig_str[len(root_str) + 1:]
+        new_data[orig_str.replace("\\", "/")] = value
+    return ph.FileResultDict(data=new_data)
 
 
 def _generate_report(user_prompt, advice, file_analysis_results) -> str:
@@ -125,6 +150,13 @@ def ask(question: str, project_root: str = "", user_id: int | None = None):
     if context:
         user_prompt = f"{context}\n\n---\n用户问题：{question}"
 
+    if not is_llm_configured():
+        # LLM 未配置：返回降级提示，保持 {response, graph} 响应契约
+        return {
+            "response": "（LLM 未配置：请设置 LLM_API_KEY 环境变量后重试）",
+            "graph": EMPTY_GRAPH,
+        }
+
     agent = rewrite_Agent(system_prompts_for_ask)
     response = agent.get_response(user_prompt)
 
@@ -137,7 +169,7 @@ _GRAPH_JSON_PATTERN = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 
 def _extract_graph(response: str) -> dict:
     """尝试从回答中提取 ECharts 图配置；无图时返回空对象（前端契约）。"""
-    if not response or not is_llm_configured():
+    if not response:
         return EMPTY_GRAPH
     try:
         for match in _GRAPH_JSON_PATTERN.finditer(response):

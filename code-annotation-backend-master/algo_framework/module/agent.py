@@ -1,7 +1,7 @@
 from algo_framework.utils.state_manager import StateManager
 from algo_framework.utils.memory_manager import MemoryManager
 from algo_framework.utils.rela_path import resource_path
-from algo_framework.utils.llm_config import get_llm_config
+from algo_framework.utils.llm_config import get_llm_config, is_llm_configured
 
 from langchain_openai import ChatOpenAI
 from langchain_classic.memory import ConversationBufferWindowMemory
@@ -17,6 +17,10 @@ class BaseLLMAgent:
         config = get_llm_config()
         if temperature is not None:
             config["temperature"] = temperature
+        if not config["openai_api_key"]:
+            # 未配置 key 时给占位符，使 ChatOpenAI 可以实例化；
+            # 真正调用前由 is_llm_configured() 分支降级，不会发起请求
+            config["openai_api_key"] = "not-configured"
         return ChatOpenAI(**config)
 
 

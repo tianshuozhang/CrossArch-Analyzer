@@ -90,6 +90,11 @@ class CodeRewriter:
                 for i, cs in enumerate(errors)
             ]
         )
+        # LLM 未配置（无 API Key）时直接走 fallback，避免调用失败
+        from algo_framework.utils.llm_config import is_llm_configured
+
+        if not is_llm_configured():
+            return CodeRewriter.getFallbackAdvice(errors)
         human_prompt = f"""
                 请分析以下若干C++代码片段，按要求给出最小修改操作：
                 {code_snippets}
