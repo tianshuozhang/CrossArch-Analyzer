@@ -13,6 +13,7 @@
 """
 
 import os
+import ssl
 from pathlib import Path
 
 # 后端根目录（algo_framework/utils/ 的上两级）
@@ -43,6 +44,36 @@ _load_dotenv(_BACKEND_ROOT / ".env")
 
 def _env(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
+
+
+def build_http_client() -> "httpx.Client | None":
+    """为 openai/LangChain 构建 httpx 客户端（处理代理与自签证书）。
+
+    返回 None 表示不需要特殊处理（直接走默认）。
+
+    - 代理：标准 HTTP_PROXY/HTTPS_PROXY 环境变量（httpx 通过 proxy 参数显式传入）
+    - LLM_INSECURE_SSL=1：跳过证书校验（公司代理 MITM 自签证书场景）
+    - LLM_TIMEOUT：请求超时秒数（默认 120）
+    """
+    insecure = _env("LLM_INSECURE_SSL") == "1"
+    proxy = _env("HTTPS_PROXY") or _env("HTTP_PROXY")
+    if not insecure and not proxy:
+        return None
+    try:
+        import httpx
+
+        kwargs = {"timeout": float(_env("LLM_TIMEOUT", "120"))}
+        if insecure:
+            kwargs["verify"] = False
+        if proxy:
+            kwargs["proxy"] = proxy
+        if insecure:
+            import urllib3
+
+            urllib3.disable_warnings()
+        return httpx.Client(**kwargs)
+    except ImportError:
+        return None
 
 
 def get_llm_config() -> dict:

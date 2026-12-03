@@ -16,13 +16,25 @@ import re
 
 
 class CodeRewriter:
+    # 迭代修复循环的控制参数（改进②）
+    MAX_ROUNDS = 5  # 最多迭代轮次（防止无限循环烧 token）
+    MIN_ERRORS_FOR_LLM = 1  # 有错误就值得 LLM（单错误片段可能含多个宏）
+    MAX_ROUNDS_NO_PROGRESS = 2  # 连续无进展轮数上限（停止条件）
+
     def __init__(self):
         self.history_data = []
+        self.rounds = 0
+        self.no_progress_rounds = 0
         self.agent = rewrite_Agent(system_prompts_for_codeRewriter)
 
     def recordHistory(self, errors: list[ErrorSnippet]):
-        # TODO:现在先简单地只记录错误数？
-        self.history_data.append(len(errors))
+        """记录每轮错误数；检测停滞（连续无下降）。"""
+        count = len(errors)
+        if self.history_data and count >= self.history_data[-1]:
+            self.no_progress_rounds += 1
+        else:
+            self.no_progress_rounds = 0
+        self.history_data.append(count)
 
     def choose_llm_or_fallback(
         self,
@@ -30,28 +42,23 @@ class CodeRewriter:
         file_error_vector_dict: FileResultDict[dict[ErrorSnippet, VectorType]],
         file_content: FileResultDict[str],
     ):
-        # TODO:根据self.history_data、file_error_vector_dict、file_content评估该用哪个？
-        def _cal_score(args):
-            error_vector_dict, content, history_data = args
-            return
+        """决策器（落实原 TODO）：是否值得本轮动用 LLM。
 
-        scores = ph.de_file_and_merge(
-            ph.map(
-                file_paths,
-                _cal_score,
-                file_error_vector_dict,
-                file_content,
-                self.history_data,
-            )
-        )
-        if len(self.history_data) > 10:
+        判据（任一命中即 fallback，省 token）：
+        - 迭代轮次耗尽
+        - 错误数低于 MIN_ERRORS_FOR_LLM（收益太小）
+        - 连续 MAX_ROUNDS_NO_PROGRESS 轮错误数未下降（LLM 修复不奏效，避免死循环）
+        - LLM 未配置
+        """
+        from algo_framework.utils.llm_config import is_llm_configured
+
+        if not is_llm_configured():
             return False
-        if (
-            len(self.history_data) > 2
-            and self.history_data[-2] - self.history_data[-1] < 3
-        ):
+        if self.rounds >= self.MAX_ROUNDS:
             return False
-        if self.history_data[-1] < 10:
+        if self.history_data and self.history_data[-1] < self.MIN_ERRORS_FOR_LLM:
+            return False
+        if self.no_progress_rounds >= self.MAX_ROUNDS_NO_PROGRESS:
             return False
         return True
 
@@ -76,18 +83,21 @@ class CodeRewriter:
             representative_error_snippet = list(error_vector_dict.keys())
         return representative_error_snippet
 
-    def getLLMadvice(self, errors: list[ErrorSnippet]) -> list[ModifyPattern]:
-        # TODO:将errors包装成user_prompt，然后交给大模型得到建议（如果一次请求时间太长就重新请求）？
-        # 检查建议内容格式正确后返回防止幻觉，否则再重复调几次，如果一直失败就给个默认建议？
-        # 默认建议可以是不修改
-        def _checkLLMadvice(response_content: str):
-            # TODO：检查大模型有没有出现幻觉
-            return True or False
+    _ADVICE_RETRIES = 3
 
+    def getLLMadvice(self, errors: list[ErrorSnippet]) -> list[ModifyPattern]:
+        """结构化输出版：LLM 以 JSON 输出建议，Pydantic 校验 + 重试 + 幻觉检查。
+
+        改进①：
+        - prompt 要求 LLM 只输出 JSON 数组
+        - AdviceList（pydantic）校验：动作白名单、replace 必带 value、条数上限
+        - _checkLLMadvice 落实为"建议行号必须落在错误片段行号范围内"
+        - 解析/校验失败重试（最多 _ADVICE_RETRIES 次），一直失败 → fallback
+        """
         code_snippets = "\n".join(
             [
-                "代码片段" + str(i) + "：\n" + cs.code_content
-                for i, cs in enumerate(errors)
+                f"代码片段{i + 1}（第 {cs.start_line}-{cs.end_line} 行）：\n{cs.code_content}"
+                for i, cs in enumerate(errors, start=1)
             ]
         )
         # LLM 未配置（无 API Key）时直接走 fallback，避免调用失败
@@ -95,38 +105,96 @@ class CodeRewriter:
 
         if not is_llm_configured():
             return CodeRewriter.getFallbackAdvice(errors)
-        human_prompt = f"""
-                请分析以下若干C++代码片段，按要求给出最小修改操作：
-                {code_snippets}
-                """
-        response = self.agent.get_response(human_prompt)
-        print("LLM response:", response)
-        # TODO:解析response为ModifyPattern对象列表
-        delete_pattern = r"删除第 (\d+) 行的 (\w+)\。"
-        replace_pattern = r"将第 (\d+) 行的 (\w+) 替换为 (\w+)\。"
-        add_semicolon_pattern = r"在第 (\d+) 行的 (\w+)\(\.\.\.\) 调用末尾添加分号\。"
-        matches = re.findall(delete_pattern, response)
-        modify_patterns = [
-            ModifyPattern(before_pattern=f"{match[1]}", after_pattern="<null>")
-            for match in matches
-        ]
-        matches = re.findall(replace_pattern, response)
-        modify_patterns.extend(
-            [
-                ModifyPattern(before_pattern=f"{match[1]}", after_pattern=f"{match[2]}")
-                for match in matches
-            ]
-        )
-        matches = re.findall(add_semicolon_pattern, response)
-        modify_patterns.extend(
-            [
-                ModifyPattern(
-                    before_pattern=f"{match[2]}(...)", after_pattern=f"{match[2]}(...);"
-                )
-                for match in matches
-            ]
-        )
-        return modify_patterns
+
+        human_prompt = f"""请分析以下 C++ 代码片段（每段标注了行号范围），仅当未定义宏会导致语法解析失败时给出修复建议。
+
+{code_snippets}
+
+只输出一个 JSON 数组（不要 markdown、不要解释），每个元素格式：
+{{"line": 行号, "macro": "宏名", "action": "delete|replace|add_semicolon", "value": "替换后的C++关键字（仅replace需要）"}}
+
+规则：
+- 宏独立成行且无分号、下一行是合法语句 → delete
+- 宏对应标准关键字（如 INLINE→inline） → replace（value 填关键字）
+- 函数式宏调用 NAME(...) 作为独立语句缺分号 → add_semicolon
+- 无需修复就输出 []
+"""
+        try:
+            response = self.agent.get_response(human_prompt)
+        except Exception as e:
+            print(f"LLM 调用失败（网络/服务异常），走 fallback: {type(e).__name__}")
+            return CodeRewriter.getFallbackAdvice(errors)
+
+        for attempt in range(self._ADVICE_RETRIES):
+            advice = CodeRewriter._parse_advice_json(response)
+            if advice is not None:
+                checked = CodeRewriter._checkLLMadvice(advice, errors)
+                if checked is not None:
+                    return checked
+            print(
+                f"建议解析/校验失败（第 {attempt + 1} 次），"
+                f"{'重试' if attempt < self._ADVICE_RETRIES - 1 else '走 fallback'}"
+            )
+            if attempt < self._ADVICE_RETRIES - 1:
+                try:
+                    response = self.agent.get_response(
+                        "上次输出无法解析为合法 JSON 或建议越界。请只输出 JSON 数组，"
+                        '元素格式 {"line":int,"macro":str,"action":"delete|replace|add_semicolon","value":str}。'
+                        "行号必须落在所给片段的行号范围内，无需修复输出 []。"
+                    )
+                except Exception as e:
+                    print(f"重试请求失败: {type(e).__name__}")
+                    break
+        return CodeRewriter.getFallbackAdvice(errors)
+
+    @staticmethod
+    def _parse_advice_json(response: str):
+        """从 LLM 回复提取并校验 JSON 建议列表；失败返回 None。"""
+        import json
+
+        from algo_framework.utils.advice_schema import AdviceList
+
+        if not response:
+            return None
+        text = response.strip()
+        # 剥掉可能的 ```json ``` 包裹
+        m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.DOTALL)
+        if m:
+            text = m.group(1)
+        else:
+            s, e = text.find("["), text.rfind("]")
+            if s == -1 or e == -1 or e <= s:
+                return None
+            text = text[s : e + 1]
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        try:
+            return AdviceList(advice=raw)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _checkLLMadvice(advice, errors: list[ErrorSnippet]):
+        """幻觉检查：建议行号必须落在某个错误片段的行号范围内。
+
+        越界建议丢弃（幻觉）；合法项保留；全越界返回 None（触发重试）。
+        """
+        from algo_framework.utils.advice_schema import to_modify_patterns
+
+        ranges = [(e.start_line, e.end_line) for e in errors]
+        kept, dropped = [], 0
+        for item in advice.advice:
+            if any(s <= item.line <= t for s, t in ranges):
+                kept.append(item)
+            else:
+                dropped += 1
+        if dropped:
+            print(f"丢弃 {dropped} 条行号越界的建议（幻觉）")
+        if not kept:
+            return None
+        return to_modify_patterns(advice.__class__(advice=kept))
 
     @staticmethod
     def getFallbackAdvice(errors: list[ErrorSnippet]):
@@ -243,7 +311,11 @@ class CodeRewriter:
             task_data["task_progress"] += 1
             if task_data["task_progress"] > 65:
                 task_data["task_progress"] = 65
-            print(f"当前还有 {len(errors)} 处错误需要重写...")
+            print(
+                f"第 {code_rewritter.rounds + 1}/{CodeRewriter.MAX_ROUNDS} 轮，"
+                f"当前还有 {len(errors)} 处错误需要重写..."
+            )
+            code_rewritter.rounds += 1
             code_rewritter.recordHistory(errors)
             useLLM = code_rewritter.choose_llm_or_fallback(
                 file_paths, file_error_vector_dicts, file_content
