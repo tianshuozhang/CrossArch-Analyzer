@@ -33,7 +33,7 @@ export default defineComponent({
     const isVisitor = ref(userId === null || userId === 'demo')
 
     function toIndex() {
-      router.push({ name: 'code' })
+      router.push({ name: 'dashboard' })
     }
 
     function handleExit() {

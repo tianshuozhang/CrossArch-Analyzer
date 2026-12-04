@@ -24,6 +24,8 @@ let path = {
     cancel: Ip + "Analysis/cancel",
     ask: Ip + "Analysis/ask",
     report: Ip + "Analysis/report",
+    // 项目级统计（新接口；若后端未实现返回 fail，前端用本地聚合占位）
+    statistics: Ip + "Analysis/statistics",
   },
   file: {
     // 文件相关API（与后端 app/File/routes.py 对齐）

@@ -59,7 +59,7 @@ export default defineComponent({
             if (formState.username === 'admin') {
               router.push({ name: 'admin-projects' })
             } else {
-              router.push({ name: 'code' })
+              router.push({ name: 'dashboard' })
             }
           } else {
             message.error(res.description)
@@ -91,7 +91,7 @@ export default defineComponent({
               setToken(res.rst.token)
               window.localStorage.setItem('userId', guestName)
               message.success('游客模式已进入（自动创建临时账号）')
-              router.push({ name: 'code' })
+              router.push({ name: 'dashboard' })
             } else {
               message.error('游客进入失败：' + (res.description || '请重试'))
             }

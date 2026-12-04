@@ -49,6 +49,9 @@ export const analysisApi = {
 
   // 下载报告（project_id）
   report: (projectId) => postData(path.analysis.report, { project_id: projectId }),
+
+  // 项目统计（后端 POST /Analysis/statistics，rst.arch_lines = {arm, riscv, ...}）
+  statistics: (projectId) => postData(path.analysis.statistics, { project_id: projectId }),
 };
 
 // 文件相关API

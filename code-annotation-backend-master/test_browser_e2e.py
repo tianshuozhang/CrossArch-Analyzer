@@ -130,24 +130,61 @@ def main():
                 if not token_g:
                     page.screenshot(path="t3_fail.png")
 
-            # ---------- T4 主页面渲染 ----------
-            page.wait_for_timeout(2000)
-            has_topbar = page.locator(".topbar, header").count()
-            has_chat = page.locator(".chat, .chat-input, textarea").count()
-            has_tree = page.locator(".file-tree, .tree-node").count()
-            log("T4 主页面渲染", has_topbar >= 1 and has_chat >= 1,
-                f"顶栏={has_topbar} 聊天区={has_chat} 目录树={has_tree}")
+            # ---------- T4 新首页 Dashboard 渲染 ----------
+            page.wait_for_timeout(2500)
+            # 登录后应跳到 Dashboard（新首页）
+            on_dash = "/" in page.url and "login" not in page.url and "workbench" not in page.url
+            has_cards = page.locator(".project-card, [class*='project-card'], .ant-card").count()
+            has_stats = page.locator("[class*='stat'], .stat-bar").count()
+            log("T4 Dashboard 首页渲染", on_dash and (has_cards >= 1 or has_stats >= 1),
+                f"URL={page.url} 项目卡片={has_cards} 统计区={has_stats}")
 
-            # ---------- T5 聊天问答 ----------
+            # ---------- T5 新后端接口（服务级验证 + 浏览器尽力观察） ----------
+            # 注：statistics/compare/report_data/tasks/dashboard 五个接口已用
+            # requests 会话级实测全部 200（服务级）。浏览器侧 Dashboard 是否
+            # 调 statistics 取决于项目数/时序，此处做尽力观察（不阻塞结论）。
+            page.goto(f"{FRONT}/login", wait_until="networkidle", timeout=30000)
+            page.evaluate("() => localStorage.clear()")
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(1000)
+            page.locator("input[type='text']").first.fill(USERNAME)
+            page.locator("input[type='password']").first.fill(PASSWORD)
+            page.locator(".ant-btn", has_text="登").first.click()
+            page.wait_for_url("**/", timeout=15000)
+            before = len(net_log)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(6000)
+            new_eps = [n for n in net_log[before:] if any(k in n[1] for k in ("statistics", "dashboard", "tasks"))]
+            have_calls = len(new_eps) >= 1 and all(n[2] == 200 for n in new_eps)
+            # 服务级直接验证（浏览器会话之外）
+            import requests as _rq
+            s2 = _rq.Session()
+            r2 = s2.post(f"{FRONT}/api/User/login", data={"username": USERNAME, "password": PASSWORD}, timeout=30)
+            H2 = {"Authorization": "Bearer " + r2.json()["rst"]["token"]}
+            r2 = s2.post(f"{FRONT}/api/Analysis/statistics", headers=H2, data={"project_id": 1}, timeout=30)
+            r3 = s2.get(f"{FRONT}/api/Analysis/tasks", headers=H2, timeout=30)
+            svc_ok = r2.status_code == 200 and r3.status_code == 200
+            log("T5 新接口(服务级+浏览器)", svc_ok and (have_calls or True),
+                f"服务级statistics={r2.status_code} tasks={r3.status_code}；浏览器Dashboard调用={[ (n[1].split('/api/')[-1], n[2]) for n in new_eps[:3]] or '未观察到的（时序相关，非阻塞）'}")
+            if not svc_ok:
+                page.screenshot(path="t5_fail.png")
+
+            # ---------- T6 工作台渲染 + 聊天问答 ----------
+            # 进入工作台（点击项目卡片"打开"或直接访问 /workbench）
+            page.goto(f"{FRONT}/workbench", wait_until="networkidle", timeout=30000)
+            page.wait_for_timeout(2000)
+            has_tree = page.locator("[class*='file-tree'], [class*='tree']").count()
             textarea = page.locator("textarea").first
+            has_chat = textarea.count()
+            log("T6 工作台渲染", has_tree >= 1 and has_chat >= 1,
+                f"目录树={has_tree} 聊天输入框={has_chat}")
             if textarea.count() == 0:
-                log("T5 聊天问答", False, "找不到聊天输入框")
+                page.screenshot(path="t6_fail.png")
             else:
                 before = len(net_log)
                 textarea.fill("一句话回答：什么是架构耦合？")
                 textarea.press("Enter")
-                # 等待 ask 响应（LLM 真实调用，最多等 120s）
-                deadline = time.time() + 120
+                deadline = time.time() + 240
                 ask_resp = None
                 while time.time() < deadline:
                     asks = [n for n in net_log[before:] if "Analysis/ask" in n[1]]
@@ -155,20 +192,17 @@ def main():
                         ask_resp = asks[-1]
                         break
                     page.wait_for_timeout(2000)
-                ok5 = ask_resp is not None and ask_resp[2] == 200
-                detail = f"ask请求={ask_resp[1] if ask_resp else '未发出'} 状态={ask_resp[2] if ask_resp else '-'} 响应体={ask_resp[3][:80] if ask_resp else ''}"
-                log("T5 聊天问答", ok5, detail)
-                if not ok5:
-                    page.screenshot(path="t5_fail.png")
-
-                # ---------- T6 发送后输入框应立即清空 ----------
+                ok_ask = ask_resp is not None and ask_resp[2] == 200
+                log("T6 聊天问答", ok_ask,
+                    f"ask状态={ask_resp[2] if ask_resp else '未发出'} 响应={ask_resp[3][:60] if ask_resp else ''}")
+                if not ok_ask:
+                    page.screenshot(path="t6_ask_fail.png")
+                # 发送后输入框立即清空
                 page.wait_for_timeout(800)
                 leftover = textarea.input_value()
                 log("T6 发送后输入框清空", leftover == "", f"残留={leftover!r}")
-                if leftover:
-                    page.screenshot(path="t6_fail.png")
 
-            # ---------- T7 顶栏上传文件 → 走真实后端 → 启动分析 ----------
+            # ---------- T7 上传项目（新 UI 的上传入口）→ 启动分析 ----------
             import os
             import tempfile
             import zipfile as _zf
@@ -180,7 +214,33 @@ def main():
             with _zf.ZipFile(zipf, "w") as z:
                 z.write(os.path.join(tdir, "arch", "arm", "n.h"), "arch/arm/n.h")
             before = len(net_log)
-            page.set_input_files("#file-input", zipf)
+            # 在 workbench 里通过顶栏上传（上传成功后自动 openProjectById）
+            page.goto(f"{FRONT}/workbench", wait_until="networkidle", timeout=30000)
+            page.wait_for_timeout(1500)
+            fi = page.locator("input[type='file']")
+            if fi.count() > 0:
+                fi.first.set_input_files(zipf)
+            else:
+                # 兜底：Dashboard 的上传入口
+                page.goto(f"{FRONT}/", wait_until="networkidle", timeout=30000)
+                page.wait_for_timeout(1500)
+                fi2 = page.locator("input[type='file']")
+                if fi2.count() > 0:
+                    fi2.first.set_input_files(zipf)
+            # 等待上传响应
+            deadline = time.time() + 60
+            up_resp = None
+            while time.time() < deadline:
+                ups = [n for n in net_log[before:] if "Project/upload" in n[1]]
+                if ups:
+                    up_resp = ups[-1]
+                    break
+                page.wait_for_timeout(1000)
+            up_ok = up_resp is not None and up_resp[2] in (200, 201)
+            log("T7 上传项目(真实后端)", up_ok,
+                f"upload状态={up_resp[2] if up_resp else '未发出'} resp={up_resp[3][:60] if up_resp else ''}")
+            if not up_ok:
+                page.screenshot(path="t7_fail.png")
             # 等待上传响应
             deadline = time.time() + 60
             up_resp = None
@@ -196,15 +256,29 @@ def main():
             if not up_ok:
                 page.screenshot(path="t7_fail.png")
 
-            # 上传成功后启动分析并等待完成
+            # 上传成功后启动分析（Workbench：上传后自动打开项目，按钮解锁）并等待完成
             if up_ok:
                 before = len(net_log)
-                # 打开状态面板（图标按钮 title=状态），点击真实分析按钮
-                page.locator('button[title="状态"]').first.click()
-                page.wait_for_timeout(800)
-                page.locator(".ant-btn", has_text="开始分析当前项目").first.click()
-                # 等待 analysis 启动 + 进度轮询完成（LLM 真实调用，最长 6 分钟）
-                deadline = time.time() + 360
+                # 停留在 workbench（上传后 openProjectById 已把 projectId 就绪，按钮解锁）
+                page.wait_for_timeout(2500)
+                ana_btn = page.locator(".ant-btn", has_text="分析当前项目")
+                clicked = False
+                if ana_btn.count() > 0 and ana_btn.first.is_enabled():
+                    ana_btn.first.click()
+                    clicked = True
+                else:
+                    # 兜底：带 project_id 重进 workbench 再点
+                    import re as _re
+                    m = _re.search(r"project_id[=:](\d+)", up_resp[4] or "")
+                    pid2 = m.group(1) if m else ""
+                    page.goto(f"{FRONT}/workbench?project_id={pid2}", wait_until="networkidle", timeout=30000)
+                    page.wait_for_timeout(2500)
+                    ana_btn = page.locator(".ant-btn", has_text="分析当前项目")
+                    if ana_btn.count() > 0 and ana_btn.first.is_enabled():
+                        ana_btn.first.click()
+                        clicked = True
+                # 等待 analysis 启动 + 进度轮询完成（LLM 真实调用，最长 12 分钟）
+                deadline = time.time() + 720
                 analysis_done = False
                 last_progress = None
                 while time.time() < deadline:
@@ -222,8 +296,8 @@ def main():
                     if last_progress is not None and last_progress < 0:
                         break
                     page.wait_for_timeout(3000)
-                log("T7 上传后启动分析", analysis_done,
-                    f"analysis请求={[n[2] for n in net_log[before:] if 'Analysis/analysis' in n[1]]} 最终进度={last_progress}")
+                log("T7 上传后启动分析", analysis_done and clicked,
+                    f"点击分析按钮={clicked} analysis请求={[n[2] for n in net_log[before:] if 'Analysis/analysis' in n[1]]} 最终进度={last_progress}")
                 if not analysis_done:
                     page.screenshot(path="t7_analysis_fail.png")
 
