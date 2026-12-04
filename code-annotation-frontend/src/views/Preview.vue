@@ -762,23 +762,27 @@ export default {
       ].join('\n')
     },
     async send() {
-      if (!this.inputText.trim()) return
+      const question = (this.inputText || '').trim()
+      if (!question) return
+      // 立即清空输入框（不要等 analyze 返回——那是一次数分钟的 LLM 请求）
+      this.inputText = ''
       const userMsgId = Date.now() + '-u'
-      this.messages.push({ id: userMsgId, role: 'user', text: this.inputText })
+      this.messages.push({ id: userMsgId, role: 'user', text: question })
       const loadingId = Date.now() + '-loading'
       this.messages.push({ id: loadingId, role: 'system', text: '分析中…' })
       const codeId = (this.selectedFilePath || '').split('/').pop() || 'code.c'
       const text = this.codeTextMap[this.selectedFilePath] || this.currentCode.map(l => l.text).join('\n')
-      const ok = await this.analyze(codeId, text)
+      const ok = await this.analyze(codeId, text, question)
       const idx = this.messages.findIndex(m => m.id === loadingId)
       if (idx >= 0) {
         const reply = (ok && this.lastReply) ? this.lastReply : `已接收需求，正在分析 ${this.selectedFilePath}`
         this.messages.splice(idx, 1, { id: loadingId + '-done', role: 'system', text: reply })
       }
-      this.inputText = ''
       this.$nextTick(() => { const box = document.querySelector('.chat-history'); if (box) box.scrollTop = box.scrollHeight })
     },
-    async analyze(codeId, codeText) {
+    async analyze(codeId, codeText, question = null) {
+      // question 为 null 表示项目级分析（无聊天输入）；非空字符串表示聊天问答
+      const hasQuestion = (question === null ? (this.inputText || '').trim() !== '' : question.trim() !== '')
       try {
         // 设置分析状态
         this.isAnalyzing = true;
@@ -793,7 +797,7 @@ export default {
 
         const base = (this.apiBase || '').replace(/\+$/, '')
 
-        if (!this.inputText) {
+        if (!hasQuestion) {
           // ============ 项目级分析：走真实后端三步流水线 ============
           const token = window.localStorage.getItem('token')
           if (!token) {
@@ -909,7 +913,7 @@ export default {
             return false
           }
           const askFd = new FormData()
-          askFd.append('question', this.inputText || '')
+          askFd.append('question', question || '')
           const r = await fetch(base + '/Analysis/ask', { method: 'POST', body: askFd, headers: this._authHeaders() })
           clearInterval(analysisInterval);
           this.analysisProgress = 100;

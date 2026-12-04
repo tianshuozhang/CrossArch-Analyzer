@@ -156,10 +156,17 @@ def main():
                         break
                     page.wait_for_timeout(2000)
                 ok5 = ask_resp is not None and ask_resp[2] == 200
-                detail = f"ask请求={ask_resp[1] if ask_resp else '未发出'} 状态={ask_resp[2] if ask_resp else '-'} 响应体={ask_resp[4][:80] if ask_resp else ''}"
+                detail = f"ask请求={ask_resp[1] if ask_resp else '未发出'} 状态={ask_resp[2] if ask_resp else '-'} 响应体={ask_resp[3][:80] if ask_resp else ''}"
                 log("T5 聊天问答", ok5, detail)
                 if not ok5:
                     page.screenshot(path="t5_fail.png")
+
+                # ---------- T6 发送后输入框应立即清空 ----------
+                page.wait_for_timeout(800)
+                leftover = textarea.input_value()
+                log("T6 发送后输入框清空", leftover == "", f"残留={leftover!r}")
+                if leftover:
+                    page.screenshot(path="t6_fail.png")
 
         except Exception:
             traceback.print_exc()
