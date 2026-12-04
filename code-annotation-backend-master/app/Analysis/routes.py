@@ -208,7 +208,22 @@ def fetch(user_id: int):
     # 注意：目录删除推迟到所有落库动作成功之后。原实现先 rmtree 再落库，
     # 任何一步失败（如 add_relation 异常 / 文件 404）时 result.json 已被删、
     # 任务行还在且 progress=100，前端会陷入"progress=100 → fetch 500 → 重试"死循环。
-    with open(path_file_analysis_task_result(user_id, task_id), "r") as f:
+    result_path = path_file_analysis_task_result(user_id, task_id)
+    if not os.path.exists(result_path):
+        # 结果文件缺失（任务被并发 fetch 过/磁盘异常）——清理任务行，
+        # 前端可重新发起分析而不是死循环重试
+        task_db.delete_task(task_id)
+        return (
+            jsonify(
+                {
+                    "state": "failed",
+                    "description": "分析结果文件缺失，请重新发起分析",
+                    "rst": {},
+                }
+            ),
+            400,
+        )
+    with open(result_path, "r") as f:
         analysis_result = json.load(f)
     # === 4. 将文件分析报告保存到json里，将架构标记结果记录到数据库里 ===
     zip_add_to_zip(

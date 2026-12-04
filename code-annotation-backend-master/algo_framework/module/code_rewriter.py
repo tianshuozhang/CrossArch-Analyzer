@@ -285,10 +285,14 @@ class CodeRewriter:
     @staticmethod
     def vectorize(errors: list[ErrorSnippet]) -> dict[ErrorSnippet, VectorType]:
         # 计算 errors 的向量，返回 <error, vector> 字典
+        # 注意：ph.map 以 (错误列表,) 的单参数元组形式传入（_make_map_args
+        # 的 path_arg + parsed_args 拼接），因此 errors[0] 才是真正的
+        # ErrorSnippet 列表；兼容直接传列表的调用形态
+        error_list = errors[0] if (isinstance(errors, tuple) and errors and isinstance(errors[0], list)) else errors
         embedding_model = CodeRewriter._get_embedding_model()
         embeddings = {
             error_snippet: embedding_model.encode(error_snippet.code_content)
-            for error_snippet in errors
+            for error_snippet in error_list
         }
         return embeddings
 
