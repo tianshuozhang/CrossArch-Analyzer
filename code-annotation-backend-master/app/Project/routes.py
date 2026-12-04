@@ -18,6 +18,10 @@ from utils.project import (
 )
 from utils.path import *
 from utils.zip import *
+from utils.statistics import aggregate_project_statistics
+from db.db_task import TaskDB
+
+task_db = TaskDB()
 
 file_db = FileDB()
 project_db = ProjectDB()
@@ -331,6 +335,65 @@ def get_project_tree(user_id: int):
                     "project_name": project_db.get_project_name(project_id),
                     "file_tree": project_tree,
                 },
+            }
+        ),
+        200,
+    )
+
+
+@Project.route("/dashboard", methods=["POST"])
+@token_required
+def dashboard(user_id: int):
+    # === 1. 获取用户项目列表 ===
+    project_list = project_db.get_project_view_list_by_user_id(user_id)
+
+    # === 2. 逐项目附统计摘要（项目多时逐项聚合可能慢：去 per_file 明细，保留汇总行） ===
+    projects = []
+    for p in project_list:
+        try:
+            stats = aggregate_project_statistics(int(p["id"]))
+        except Exception:
+            stats = {
+                "arch_lines": {},
+                "total_lines": 0,
+                "tagged_files": 0,
+                "per_file": [],
+            }
+        projects.append(
+            {
+                "project_id": int(p["id"]),
+                "project_name": p["name"],
+                "modified_time": p["modified_time"].isoformat()
+                if hasattr(p["modified_time"], "isoformat")
+                else str(p["modified_time"]),
+                "statistics": {
+                    "arch_lines": stats["arch_lines"],
+                    "total_lines": stats["total_lines"],
+                    "tagged_files": stats["tagged_files"],
+                },
+            }
+        )
+
+    # === 3. 查询用户最近 5 个任务 ===
+    recent_tasks = [
+        {
+            "task_id": int(t["task_id"]),
+            "project_id": int(t["project_id"]),
+            "progress": int(t["progress"] or 0),
+            "created_at": t["created_at"].isoformat()
+            if hasattr(t["created_at"], "isoformat")
+            else str(t["created_at"]),
+        }
+        for t in task_db.get_recent_tasks_by_user_id(user_id, limit=5)
+    ]
+
+    # === 4. 返回首页聚合数据 ===
+    return (
+        jsonify(
+            {
+                "state": "success",
+                "description": "成功获取首页数据",
+                "rst": {"projects": projects, "recent_tasks": recent_tasks},
             }
         ),
         200,

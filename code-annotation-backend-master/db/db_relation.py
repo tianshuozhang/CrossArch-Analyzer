@@ -91,6 +91,12 @@ class RelationDB(DBc):
         results = self.cursor.fetchall()
         return self._map_results(results)
 
+    def get_relation_rows_by_project_id(self, project_id: int):
+        """获取项目下所有关系的原始行（含 file_id/start/end/各架构列，供统计聚合用）"""
+        sql = f"SELECT * FROM snippet_arch_tag_relations WHERE project_id = %s"
+        self.execute(sql, (project_id,))
+        return self.cursor.fetchall()
+
     def get_relations_by_project_id(self, project_id: int):
         """获取项目下的所有关系"""
         sql = f"SELECT * FROM snippet_arch_tag_relations WHERE project_id = %s"

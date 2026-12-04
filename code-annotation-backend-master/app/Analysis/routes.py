@@ -8,6 +8,10 @@ from utils.file import execute_read_file_data
 from utils.path import *
 from utils.zip import *
 from utils.analysis import execute_analysis, execute_ask, _running_analysis_threads, _threads_lock
+from utils.statistics import aggregate_project_statistics
+from db.db_project import ProjectDB
+
+project_db = ProjectDB()
 
 from db.db_user import UserDB
 from db.db_task import TaskDB
@@ -330,6 +334,182 @@ def analysis(user_id: int):
                 "rst": {
                     "task_id": task_id,
                 },
+            }
+        ),
+        200,
+    )
+
+
+@Analysis.route("/statistics", methods=["POST"])
+@token_required
+def statistics(user_id: int):
+    # === 1. 获取并校验项目ID ===
+    project_id = request.form.get("project_id")
+    if not project_id:
+        return (
+            jsonify({"state": "fail", "description": "请提供项目ID", "rst": {}}),
+            400,
+        )
+    try:
+        project_id = int(project_id)
+    except (TypeError, ValueError):
+        return (
+            jsonify({"state": "fail", "description": "项目ID无效", "rst": {}}),
+            400,
+        )
+    if project_db.get_project_name(project_id) is None:
+        return (
+            jsonify({"state": "fail", "description": "项目不存在", "rst": {}}),
+            404,
+        )
+
+    # === 2. 聚合 relation 表统计并返回 ===
+    stats = aggregate_project_statistics(project_id)
+    return (
+        jsonify(
+            {
+                "state": "success",
+                "description": "成功获取统计",
+                "rst": stats,
+            }
+        ),
+        200,
+    )
+
+
+@Analysis.route("/compare", methods=["POST"])
+@token_required
+def compare(user_id: int):
+    # === 1. 获取并校验两个项目ID ===
+    project_id_a = request.form.get("project_id_a")
+    project_id_b = request.form.get("project_id_b")
+    if not project_id_a or not project_id_b:
+        return (
+            jsonify(
+                {"state": "fail", "description": "请提供两个项目ID", "rst": {}}
+            ),
+            400,
+        )
+    try:
+        project_id_a = int(project_id_a)
+        project_id_b = int(project_id_b)
+    except (TypeError, ValueError):
+        return (
+            jsonify({"state": "fail", "description": "项目ID无效", "rst": {}}),
+            400,
+        )
+    if project_db.get_project_name(project_id_a) is None or project_db.get_project_name(
+        project_id_b
+    ) is None:
+        return (
+            jsonify({"state": "fail", "description": "项目不存在", "rst": {}}),
+            404,
+        )
+
+    # === 2. 分别聚合两个项目的统计 ===
+    stats_a = aggregate_project_statistics(project_id_a)
+    stats_b = aggregate_project_statistics(project_id_b)
+
+    # === 3. 计算架构差异（a 相对 b 的新增/减少）与文件差异 ===
+    arch_names = sorted(set(stats_a["arch_lines"]) | set(stats_b["arch_lines"]))
+    delta = {
+        arch: stats_a["arch_lines"].get(arch, 0) - stats_b["arch_lines"].get(arch, 0)
+        for arch in arch_names
+    }
+    paths_a = {item["path"] for item in stats_a["per_file"]}
+    paths_b = {item["path"] for item in stats_b["per_file"]}
+
+    # === 4. 返回对比结果 ===
+    return (
+        jsonify(
+            {
+                "state": "success",
+                "description": "成功获取对比",
+                "rst": {
+                    "a": stats_a,
+                    "b": stats_b,
+                    "delta": {"arch_lines": delta},
+                    "files_only_in_a": sorted(paths_a - paths_b),
+                    "files_only_in_b": sorted(paths_b - paths_a),
+                },
+            }
+        ),
+        200,
+    )
+
+
+@Analysis.route("/report_data", methods=["POST"])
+@token_required
+def report_data(user_id: int):
+    # === 1. 获取并校验项目ID ===
+    project_id = request.form.get("project_id")
+    if not project_id:
+        return (
+            jsonify({"state": "fail", "description": "请提供项目ID", "rst": {}}),
+            400,
+        )
+    try:
+        project_id = int(project_id)
+    except (TypeError, ValueError):
+        return (
+            jsonify({"state": "fail", "description": "项目ID无效", "rst": {}}),
+            400,
+        )
+    if project_db.get_project_name(project_id) is None:
+        return (
+            jsonify({"state": "fail", "description": "项目不存在", "rst": {}}),
+            404,
+        )
+
+    # === 2. 读取项目 zip 里的 report.json（无报告时返回空串） ===
+    try:
+        report_text = zip_read_file_from_zip(
+            path_file_save_zip(user_id=user_id, project_id=project_id), "report.json"
+        )
+    except Exception:
+        report_text = ""
+
+    # === 3. 聚合统计并返回结构化报告数据 ===
+    stats = aggregate_project_statistics(project_id)
+    return (
+        jsonify(
+            {
+                "state": "success",
+                "description": "成功获取报告数据",
+                "rst": {"report_text": report_text, "statistics": stats},
+            }
+        ),
+        200,
+    )
+
+
+@Analysis.route("/tasks", methods=["GET"])
+@token_required
+def list_tasks(user_id: int):
+    # === 1. 查询当前用户最近的任务列表 ===
+    # tasks 表没有 user_id 列，按 project 的 user_id 过滤（join projects）
+    tasks = task_db.get_recent_tasks_by_user_id(user_id)
+
+    # === 2. 序列化（datetime 转 isoformat，避免 jsonify 失败） ===
+    task_list = [
+        {
+            "task_id": int(t["task_id"]),
+            "project_id": int(t["project_id"]),
+            "progress": int(t["progress"] or 0),
+            "created_at": t["created_at"].isoformat()
+            if hasattr(t["created_at"], "isoformat")
+            else str(t["created_at"]),
+        }
+        for t in tasks
+    ]
+
+    # === 3. 返回任务列表 ===
+    return (
+        jsonify(
+            {
+                "state": "success",
+                "description": "成功获取任务列表",
+                "rst": {"list": task_list},
             }
         ),
         200,

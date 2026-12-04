@@ -71,6 +71,16 @@ class TaskDB(DBc):
         result = self.cursor.fetchone()
         return result["killed"] if result else False
 
+    def get_recent_tasks_by_user_id(self, user_id: int, limit: int = 20) -> list[dict]:
+        """获取用户最近的任务列表（tasks 表没有 user_id 列，按 project 的 user_id 过滤 join projects）"""
+        sql = (
+            "SELECT t.id AS task_id, t.project_id, t.progress, t.created_at "
+            "FROM tasks t JOIN projects p ON t.project_id = p.id "
+            "WHERE p.user_id = %s ORDER BY t.created_at DESC, t.id DESC LIMIT %s"
+        )
+        self.execute(sql, (user_id, limit))
+        return self.cursor.fetchall()
+
     def clear_task_killed(self):
         """清除任务取消状态"""
         sql = "UPDATE tasks SET killed = 0"
