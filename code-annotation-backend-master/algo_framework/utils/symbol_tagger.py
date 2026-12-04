@@ -11,9 +11,12 @@ architectures = ["x86", "arm", "riscv", "mips", "powerPC", "loongISA"]
 def _tag_intrinsics(symbolName: str):
     if any(symbolName.startswith(prefix) for prefix in ["vec_", "vector "]):
         return "powerPC"
+    # loongISA 专有前缀优先于 x86 判断（注意 "__m" 是两者的公共前缀，
+    # 必须先排除 loong 专有的 __lsx/__lasx，再判 x86 的 __m/_mm，
+    # 否则 x86 的 __m128 系列会被误判成 loongISA）
     if any(
         symbolName.startswith(prefix)
-        for prefix in ["__m", "__lsx_v", "__lasx_xv", "__lasx_xb"]
+        for prefix in ["__lsx_v", "__lasx_xv", "__lasx_xb"]
     ):
         return "loongISA"
     if any(symbolName.startswith(prefix) for prefix in ["__m", "_mm"]):

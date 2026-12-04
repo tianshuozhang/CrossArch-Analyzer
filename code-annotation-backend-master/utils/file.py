@@ -11,9 +11,18 @@ file_db = FileDB()
 relation_db = RelationDB()
 
 
+def _resolve_within_open_content(user_id: int, rela_file_path: str) -> str:
+    """把相对路径限制在 open/content 目录内（防路径遍历越界读取）。"""
+    root = os.path.realpath(path_dir_open_content(user_id))
+    target = os.path.realpath(path_file_open_file_abs(user_id, rela_file_path))
+    if target != root and not target.startswith(root + os.sep):
+        raise ValueError("非法的文件路径（越界）")
+    return target
+
+
 def execute_read_file_data(rela_file_path: str, user_id: int):
-    # === 1. 获取文件路径 ===
-    file_path = path_file_open_file_abs(user_id, rela_file_path)
+    # === 1. 获取文件路径（限制在 open/content 内，防 ../../ 越界读取） ===
+    file_path = _resolve_within_open_content(user_id, rela_file_path)
     if not os.path.exists(file_path):
         raise ValueError("文件不存在")
 
@@ -69,8 +78,9 @@ def execute_save_file_data(user_id: int, rela_file_path: str, file_data: dict) -
     with open(os.path.join(temp_file_dir, tmp_file_name), "w") as f:
         f.write(file_content)
     # === 2. 保存到打开的对应文件里，并修改文件的修改时间 ===
+    # （路径限制在 open/content 内，防 ../../ 越界写入任意文件）
     with open(
-        path_file_open_file_abs(user_id=user_id, rela_file_path=rela_file_path), "w"
+        _resolve_within_open_content(user_id, rela_file_path), "w"
     ) as f:
         f.write(file_content)
     if not file_db.update_file_modify_time_by_id(file_id):

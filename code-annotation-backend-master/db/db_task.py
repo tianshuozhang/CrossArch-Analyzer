@@ -50,8 +50,7 @@ class TaskDB(DBc):
     def get_task_progress(self, task_id: int) -> int | None:
         """获取任务进度"""
         sql = "SELECT progress FROM tasks WHERE id = %s"
-        self.execute(sql, (task_id,))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (task_id,))
         return result["progress"] if result else None
 
     def delete_task(self, task_id: int):
@@ -67,8 +66,7 @@ class TaskDB(DBc):
     def get_task_killed(self, task_id: int) -> bool:
         """获取任务是否有设置取消"""
         sql = "SELECT killed FROM tasks WHERE id = %s"
-        self.execute(sql, (task_id,))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (task_id,))
         return result["killed"] if result else False
 
     def get_recent_tasks_by_user_id(self, user_id: int, limit: int = 20) -> list[dict]:
@@ -78,10 +76,13 @@ class TaskDB(DBc):
             "FROM tasks t JOIN projects p ON t.project_id = p.id "
             "WHERE p.user_id = %s ORDER BY t.created_at DESC, t.id DESC LIMIT %s"
         )
-        self.execute(sql, (user_id, limit))
-        return self.cursor.fetchall()
+        return self.execute_all(sql, (user_id, limit))
 
-    def clear_task_killed(self):
-        """清除任务取消状态"""
-        sql = "UPDATE tasks SET killed = 0"
-        self.execute(sql)
+    def clear_task_killed(self, task_id: int | None = None):
+        """清除任务取消状态（只清指定任务；不带 task_id 时清全部，兼容旧行为）"""
+        if task_id is not None:
+            sql = "UPDATE tasks SET killed = 0 WHERE id = %s"
+            self.execute(sql, (task_id,))
+        else:
+            sql = "UPDATE tasks SET killed = 0"
+            self.execute(sql)

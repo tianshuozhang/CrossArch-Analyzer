@@ -39,9 +39,24 @@ class RelationDB(DBc):
             table_name="snippet_arch_tag_relations",
         )
 
+    # 标注层架构名 → relation 表列名的归一化映射
+    # （symbol_tagger 产出 powerPC/loongISA，表列是 powerpc/loong；
+    #  直接拼列名会因列不存在而 OperationalError，见 fetch 崩溃问题）
+    _ARCH_COLUMN_ALIASES = {
+        "powerPC": "powerpc",
+        "powerpc": "powerpc",
+        "loongISA": "loong",
+        "loong": "loong",
+    }
+
     def add_relation(self, start, end, arch_names: list[str], project_id, file_id):
         """添加关系"""
-        arch_names = [name for name in arch_names if name != "irrelevant"]
+        # 归一化到表中真实存在的列名（大小写不敏感的库也会统一成小写返回）
+        arch_names = [
+            self._ARCH_COLUMN_ALIASES.get(name, name)
+            for name in arch_names
+            if name != "irrelevant"
+        ]
         arch_names_str = ", ".join(arch_names)
         placeholders = ", ".join(["%s"] * len(arch_names))
         values = [1] * len(arch_names)
@@ -87,21 +102,18 @@ class RelationDB(DBc):
     def get_relations_by_file_id(self, file_id: int, project_id: int):
         """获取文件下的所有关系"""
         sql = f"SELECT * FROM snippet_arch_tag_relations WHERE file_id = %s AND project_id = %s"
-        self.execute(sql, (file_id, project_id))
-        results = self.cursor.fetchall()
+        results = self.execute_all(sql, (file_id, project_id))
         return self._map_results(results)
 
     def get_relation_rows_by_project_id(self, project_id: int):
         """获取项目下所有关系的原始行（含 file_id/start/end/各架构列，供统计聚合用）"""
         sql = f"SELECT * FROM snippet_arch_tag_relations WHERE project_id = %s"
-        self.execute(sql, (project_id,))
-        return self.cursor.fetchall()
+        return self.execute_all(sql, (project_id,))
 
     def get_relations_by_project_id(self, project_id: int):
         """获取项目下的所有关系"""
         sql = f"SELECT * FROM snippet_arch_tag_relations WHERE project_id = %s"
-        self.execute(sql, (project_id,))
-        results = self.cursor.fetchall()
+        results = self.execute_all(sql, (project_id,))
         return self._map_results(results)
 
     def delete_relations_by_file_id(self, file_id: int, project_id: int) -> bool:
@@ -123,8 +135,7 @@ class RelationDB(DBc):
     ) -> dict | None:
         """查询文件下包含某行的关系"""
         sql = f"SELECT start,end FROM snippet_arch_tag_relations WHERE file_id = %s AND project_id = %s AND start <= %s AND end >= %s"
-        self.execute(sql, (file_id, project_id, line, line))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (file_id, project_id, line, line))
         if result:
             result = self._map_results([result])[0]
         return result

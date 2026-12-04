@@ -204,10 +204,12 @@ def fetch(user_id: int):
             400,
         )
 
-    # === 3. 取出任务结果，并删除分析目录 ===
+    # === 3. 取出任务结果 ===
+    # 注意：目录删除推迟到所有落库动作成功之后。原实现先 rmtree 再落库，
+    # 任何一步失败（如 add_relation 异常 / 文件 404）时 result.json 已被删、
+    # 任务行还在且 progress=100，前端会陷入"progress=100 → fetch 500 → 重试"死循环。
     with open(path_file_analysis_task_result(user_id, task_id), "r") as f:
         analysis_result = json.load(f)
-    shutil.rmtree(path_dir_analysis_task(user_id, task_id))
     # === 4. 将文件分析报告保存到json里，将架构标记结果记录到数据库里 ===
     zip_add_to_zip(
         path_file_save_zip(user_id=user_id, project_id=project_id),
@@ -242,7 +244,8 @@ def fetch(user_id: int):
                 project_id=project_id,
                 file_id=file_id,
             )
-    # === 5. 删除任务 ===
+    # === 5. 所有落库成功后，再清理分析目录与任务行 ===
+    shutil.rmtree(path_dir_analysis_task(user_id, task_id), ignore_errors=True)
     task_db.delete_task(task_id)
     # === 6. 读取当前打开文件的内容并返回 ===
     opened_project_id = user_db.get_opened_project_id(user_id=user_id)
@@ -562,4 +565,13 @@ def report(user_id: int):
     report_content = f"文字分析报告如下：\n{text_report_content}\n架构标注结构化报告如下：\n{arch_report_content}"
 
     # === 5. 返回项目报告 ===
-    return send_file(report_content, download_name="report.txt", as_attachment=True)
+    # send_file 的第一个参数是路径或文件对象，传字符串内容会被当作
+    # 文件系统路径（FileNotFoundError → 500）。这里用 BytesIO 包装内容。
+    import io
+
+    return send_file(
+        io.BytesIO(report_content.encode("utf-8")),
+        download_name="report.txt",
+        as_attachment=True,
+        mimetype="text/plain; charset=utf-8",
+    )

@@ -288,7 +288,7 @@ class CodeRewriter:
         embedding_model = CodeRewriter._get_embedding_model()
         embeddings = {
             error_snippet: embedding_model.encode(error_snippet.code_content)
-            for error_snippet in errors[0]
+            for error_snippet in errors
         }
         return embeddings
 
@@ -384,6 +384,7 @@ class CodeRewriter:
 
         ph.map(file_paths, _write_file, file_content, use_path=True)
 
-        check_and_update(task_data["task_progress"], 68)
+        # 原实现误传 task_progress 当 task_id：进度 68 写错行、killed 检查错任务
+        check_and_update(task_data["task_id_saved"], 68)
 
         return file_tagTarget_relations_total, total_advice

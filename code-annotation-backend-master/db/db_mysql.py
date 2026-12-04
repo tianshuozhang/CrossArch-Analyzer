@@ -95,26 +95,53 @@ class DBc:
                 self.cursor.execute(_mysql_to_sqlite(init_table_sql))
                 self.con.commit()
 
-    def execute(self, sql, params=()):
-        """执行SQL语句"""
+    def execute(self, sql, params=(), _fetch: str | None = None):
+        """执行SQL语句。
+
+        _fetch 为 None 时保持原行为（execute + commit，锁内）。
+        但 sqlite3 共享 cursor 上，execute 后未 fetch 就让出锁，
+        其它线程再 execute 会触发 "Recursive use of cursors not allowed"。
+        读路径必须用 _fetch="one"/"all"，在同一次持锁内完成取数。
+        """
         sql = _mysql_to_sqlite(sql)
         try:
             with _lock:
                 self.cursor.execute(sql, params)
+                if _fetch == "one":
+                    row = self.cursor.fetchone()
+                    self.con.commit()
+                    return dict(row) if row is not None else None
+                if _fetch == "all":
+                    rows = self.cursor.fetchall()
+                    self.con.commit()
+                    return [dict(r) for r in rows]
                 self.con.commit()
         except sqlite3.Error as e:
             self.con.rollback()
             print(f"SQL执行错误: {e}, SQL: {sql}, Params: {params}")
             raise
 
+    def execute_one(self, sql, params=()):
+        """execute 并 fetchone（单次持锁，线程安全的单行查询）"""
+        return self.execute(sql, params, _fetch="one")
+
+    def execute_all(self, sql, params=()):
+        """execute 并 fetchall（单次持锁，线程安全的多行查询）"""
+        return self.execute(sql, params, _fetch="all")
+
     def fetchall(self):
-        """fetchall 并转成 dict 列表（兼容原 DictCursor）"""
-        return [dict(row) for row in self.cursor.fetchall()]
+        """fetchall 并转成 dict 列表（兼容原 DictCursor）
+        锁内取数：execute 与 fetch 之间若释放锁，共享 cursor 的结果集
+        会被其它线程的下一次 execute 重置（读丢/读串），必须原子化。"""
+        with _lock:
+            return [dict(row) for row in self.cursor.fetchall()]
 
     def fetchone(self):
-        """fetchone 并转成 dict（兼容原 DictCursor）"""
-        row = self.cursor.fetchone()
-        return dict(row) if row is not None else None
+        """fetchone 并转成 dict（兼容原 DictCursor）
+        同 fetchall：锁内取数，避免共享 cursor 状态被并发 execute 清掉。"""
+        with _lock:
+            row = self.cursor.fetchone()
+            return dict(row) if row is not None else None
 
     def close(self):
         """关闭数据库连接（共享连接，实际不关闭）"""

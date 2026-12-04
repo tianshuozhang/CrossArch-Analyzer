@@ -57,29 +57,25 @@ class FileDB(DBc):
     def get_file_id_by_file_path(self, file_path: str, project_id: int) -> int | None:
         """根据文件路径获取文件ID（按项目过滤）"""
         sql = "SELECT id FROM files WHERE path = %s AND project_id = %s"
-        self.execute(sql, (file_path, project_id))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (file_path, project_id))
         return result["id"] if result else None
 
     def get_file_path_by_id(self, file_id: int) -> Optional[str]:
         """根据文件ID获取文件路径"""
         sql = "SELECT path FROM files WHERE id = %s"
-        self.execute(sql, (file_id,))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (file_id,))
         return result["path"] if result else None
 
     def get_file_by_id(self, file_id: int) -> Optional[Dict]:
         """根据文件ID获取单条文件记录"""
         sql = "SELECT * FROM files WHERE id = %s"
-        self.execute(sql, (file_id,))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (file_id,))
         return result if result else None
 
     def get_files_by_project_id(self, project_id: int) -> List[Dict]:
         """获取指定项目下的所有文件/目录记录（按路径排序）"""
         sql = "SELECT * FROM files WHERE project_id = %s ORDER BY path"
-        self.execute(sql, (project_id,))
-        return self.cursor.fetchall()
+        return self.execute_all(sql, (project_id,))
 
     def delete_file(self, file_id: int):
         """物理删除文件记录（适配新表）"""
@@ -89,8 +85,7 @@ class FileDB(DBc):
     def get_file_tmp_count_by_id(self, file_id: int) -> int:
         """获取指定文件ID的临时计数"""
         sql = "SELECT tmp_count FROM files WHERE id = %s"
-        self.execute(sql, (file_id,))
-        result = self.cursor.fetchone()
+        result = self.execute_one(sql, (file_id,))
         return result["tmp_count"] if result else 0
 
     def update_file_tmp_count_by_id(self, file_id: int, new_count: int) -> bool:
