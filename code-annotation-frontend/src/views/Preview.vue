@@ -226,7 +226,7 @@
       <a-progress v-if="isAnalyzing" :percent="analysisProgress" size="small" status="active" />
       <p v-else class="status-idle">当前无分析任务</p>
       <div class="modal-footer-row">
-        <a-button v-if="!isAnalyzing" @click="simulateAnalysis">模拟开始分析</a-button>
+        <a-button v-if="!isAnalyzing" @click="simulateAnalysis">开始分析当前项目</a-button>
         <a-button @click="closeStatusPanel">关闭</a-button>
       </div>
     </a-modal>
@@ -597,81 +597,38 @@ export default {
     async handleUpload(e) {
       const f = e.target.files && e.target.files[0]
       if (!f) return
+      e.target.value = ''
 
-      // 更新上传状态
+      // 顶栏上传：走真实后端 Project/upload（单文件/zip 均可，
+      // 后端会把单文件自动打包成项目 zip），之后即可用"分析"按钮
+      // 走完整流水线。原先本地 FileReader + analyze(f.name) 的路径
+      // 不会把文件传到后端，导致分析时"目录不存在"。
       this.isUploading = true;
       this.uploadProgress = 0;
 
-      const isZip = /\.zip$/i.test(f.name)
-      if (isZip) {
-        this.lastZipFile = null;
-        this.toast('暂不支持项目包上传');
-        e.target.value = '';
-        this.isUploading = false;
-        return
-      }
-
-      const reader = new FileReader()
-      reader.onload = async () => {
-        const text = String(reader.result || '')
-        const lines = text.split(/\r?\n/)
-        const parsed = lines.map((s) => ({ text: s || '', tags: [], tagColor: '', customTag: '' }))
-        const path = 'uploaded/' + f.name
-        this.codeTextMap[path] = text
-        sampleCode[path] = parsed
-        let uploadedRoot = this.fileTree.find(n => n.path === 'uploaded')
-        if (!uploadedRoot) {
-          uploadedRoot = {
-            id: 'root-uploaded',
-            name: 'uploaded',
-            type: 'dir',
-            path: 'uploaded',
-            expanded: true,
-            editing: false,
-            tempName: 'uploaded',
-            children: []
-          };
-          this.fileTree.push(uploadedRoot)
-        }
-        uploadedRoot.children.push({
-          id: 'uploaded-' + Date.now(),
-          name: f.name,
-          type: 'file',
-          path,
-          editing: false,
-          tempName: f.name
-        })
-        this.selectedFilePath = path
-        this.codeCollapsed = false
-        this.$nextTick(() => Prism.highlightAll())
-
-        // 更新上传进度
+      const formData = new FormData()
+      formData.append('file', f)
+      try {
+        const response = await projectApi.uploadProject(formData)
         this.uploadProgress = 100;
-
-        // 开始分析并更新分析状态
-        this.isAnalyzing = true;
-        this.analysisProgress = 0;
-
-        // 模拟分析进度
-        const analysisInterval = setInterval(() => {
-          if (this.analysisProgress < 90) {
-            this.analysisProgress += 5;
+        if (response.state === 'success') {
+          const pid = response.rst && response.rst.project_id
+          if (pid) {
+            this.currentProjectId = pid
+            this.toast(`文件 ${f.name} 已上传（项目已自动打开）`)
+            await this.loadProjects()
+          } else {
+            this.toast('上传成功但未返回项目ID，请刷新项目列表')
           }
-        }, 100);
-
-        await this.analyze(f.name, text)
-
-        clearInterval(analysisInterval);
-        this.analysisProgress = 100;
-
-        // 任务完成后更新状态
-        setTimeout(() => {
-          this.isUploading = false;
-          this.isAnalyzing = false;
-        }, 500);
+        } else {
+          this.toast(response.description || `上传失败`)
+        }
+      } catch (err) {
+        console.error('上传失败:', err)
+        this.toast('上传失败（网络异常）')
+      } finally {
+        this.isUploading = false;
       }
-      reader.readAsText(f)
-      e.target.value = ''
     },
     async deleteFile(node) {
       this.performDelete(node);
@@ -1287,19 +1244,15 @@ export default {
     async fetchCurrentStatus() {
       // 后端没有 Status/* 接口；状态由本地维护，这里仅保留占位
     },
-    simulateAnalysis() {
-      this.isAnalyzing = true;
-      this.analysisProgress = 0;
-
-      const interval = setInterval(() => {
-        if (this.analysisProgress < 100) {
-          this.analysisProgress += 10;
-        } else {
-          clearInterval(interval);
-          this.isAnalyzing = false;
-          this.toast('分析完成');
-        }
-      }, 300);
+    async simulateAnalysis() {
+      // 真实的"分析当前项目"入口（原为假进度条演示）
+      if (!this.currentProjectId) {
+        this.toast('请先上传或打开一个项目，再进行分析');
+        return;
+      }
+      const codeId = (this.selectedFilePath || 'project').split('/').pop() || 'project'
+      const text = this.codeTextMap[this.selectedFilePath] || ''
+      await this.analyze(codeId, text, '')  // 空 question = 项目级分析
     },
 
     // 目录树节点操作相关方法

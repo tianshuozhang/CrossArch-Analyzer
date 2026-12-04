@@ -168,6 +168,65 @@ def main():
                 if leftover:
                     page.screenshot(path="t6_fail.png")
 
+            # ---------- T7 顶栏上传文件 → 走真实后端 → 启动分析 ----------
+            import os
+            import tempfile
+            import zipfile as _zf
+            tdir = tempfile.mkdtemp(prefix="e2e_t7_")
+            os.makedirs(os.path.join(tdir, "arch", "arm"), exist_ok=True)
+            with open(os.path.join(tdir, "arch", "arm", "n.h"), "w") as fp:
+                fp.write("#include <arm_neon.h>\nstruct P { float32x4_t d; };\nFORCE_INLINE\nP p = {};\nINLINE\nvoid f() {\n  vaddq_f32(p.d, p.d)\n}\n")
+            zipf = os.path.join(tempfile.gettempdir(), "e2e_t7.zip")
+            with _zf.ZipFile(zipf, "w") as z:
+                z.write(os.path.join(tdir, "arch", "arm", "n.h"), "arch/arm/n.h")
+            before = len(net_log)
+            page.set_input_files("#file-input", zipf)
+            # 等待上传响应
+            deadline = time.time() + 60
+            up_resp = None
+            while time.time() < deadline:
+                ups = [n for n in net_log[before:] if "Project/upload" in n[1]]
+                if ups:
+                    up_resp = ups[-1]
+                    break
+                page.wait_for_timeout(1000)
+            up_ok = up_resp is not None and up_resp[2] in (200, 201)
+            log("T7 顶栏上传(真实后端)", up_ok,
+                f"upload状态={up_resp[2] if up_resp else '未发出'} resp={up_resp[3][:60] if up_resp else ''}")
+            if not up_ok:
+                page.screenshot(path="t7_fail.png")
+
+            # 上传成功后启动分析并等待完成
+            if up_ok:
+                before = len(net_log)
+                # 打开状态面板（图标按钮 title=状态），点击真实分析按钮
+                page.locator('button[title="状态"]').first.click()
+                page.wait_for_timeout(800)
+                page.locator(".ant-btn", has_text="开始分析当前项目").first.click()
+                # 等待 analysis 启动 + 进度轮询完成（LLM 真实调用，最长 6 分钟）
+                deadline = time.time() + 360
+                analysis_done = False
+                last_progress = None
+                while time.time() < deadline:
+                    ana = [n for n in net_log[before:] if "Analysis/analysis" in n[1]]
+                    prog = [n for n in net_log[before:] if "Analysis/progress" in n[1]]
+                    if prog:
+                        try:
+                            import json as _json
+                            last_progress = _json.loads(prog[-1][3]).get("rst", {}).get("progress")
+                        except Exception:
+                            pass
+                    if ana and last_progress == 100:
+                        analysis_done = True
+                        break
+                    if last_progress is not None and last_progress < 0:
+                        break
+                    page.wait_for_timeout(3000)
+                log("T7 上传后启动分析", analysis_done,
+                    f"analysis请求={[n[2] for n in net_log[before:] if 'Analysis/analysis' in n[1]]} 最终进度={last_progress}")
+                if not analysis_done:
+                    page.screenshot(path="t7_analysis_fail.png")
+
         except Exception:
             traceback.print_exc()
             page.screenshot(path="e2e_crash.png")
