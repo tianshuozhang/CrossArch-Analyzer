@@ -42,15 +42,23 @@ def analyze(
         file_analysis_results = ph.FileResultDict(data={})
     else:
         check_and_update(task_id, 7)
+        # 只扫一次：rewrite（内部迭代修复会重扫修复后的代码），
+        # 之后把 rewrite 结束时最后一轮的扫描结果直接给 analyze，
+        # 避免 analyze 入口对未变更的文件再重复解析一遍
+        scan_results = ph.map_out_tuple(file_paths, sct.scan_file, use_path=True)
         file_tagTarget_relations, advice = CodeRewriter.rewrite(
             file_paths,
-            *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
+            *scan_results,
         )
         check_and_update(task_id, 70)
+        # rewrite 内部可能已修改文件内容——用当前磁盘内容重扫（仅一次）
+        scan_results_final = ph.map_out_tuple(
+            file_paths, sct.scan_file, use_path=True
+        )
         file_analysis_results = CodeAnalyzer.analyze(
             file_paths,
             file_tagTarget_relations,
-            *ph.map_out_tuple(file_paths, sct.scan_file, use_path=True),
+            *scan_results_final,
         )
         check_and_update(task_id, 80)
         # 把临时目录下的 file_path 映射回原项目里的相对路径
@@ -94,16 +102,25 @@ def _map_to_original_paths(
 
 
 def _generate_report(user_prompt, advice, file_analysis_results, eval_summary: str = "") -> str:
-    """生成自然语言报告；LLM 未配置时降级为静态摘要。"""
+    """生成自然语言报告；LLM 未配置/调用失败时降级为静态摘要。
+
+    关键：LLM 网络异常（连接错误/超时等）绝不能炸掉整个 analyze 流水线
+    ——静态分析结果仍然有效，报告降级为静态摘要即可。
+    """
     if is_llm_configured():
-        report_Agent_instance = report_Agent(system_prompts_for_reporter)
-        return report_Agent_instance.get_response(
-            f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}\n\n{eval_summary}"
-        )
-    # 降级：无 API Key 时输出静态摘要，保证流水线路径可走通
+        try:
+            report_Agent_instance = report_Agent(system_prompts_for_reporter)
+            return report_Agent_instance.get_response(
+                f"请基于以下建议和分析结果，根据用户的要求{user_prompt}，生成一份报告：\n\nllm提出的修改建议：{advice}\n\n分析结果：{file_analysis_results}\n\n{eval_summary}"
+            )
+        except Exception as e:
+            # LLM 调用失败（连接/超时/服务异常）→ 降级静态摘要，不中断流水线
+            print(f"[WARN] LLM 报告生成失败，降级静态摘要: {type(e).__name__}: {e}")
+    # 降级：无 API Key 或 LLM 调用失败时输出静态摘要，保证流水线路径可走通
     file_count = len(file_analysis_results.data) if file_analysis_results.data else 0
+    reason = "LLM 调用失败" if is_llm_configured() else "LLM 未配置"
     base = (
-        "（LLM 未配置，以下为静态摘要）\n"
+        f"（{reason}，以下为静态摘要）\n"
         f"共分析了 {file_count} 个文件，静态分析共产生 {len(advice) if isinstance(advice, list) else 0} 条修改建议。"
     )
     return base + ("\n" + eval_summary if eval_summary else "")
@@ -198,11 +215,21 @@ def ask(question: str, project_root: str = "", user_id: int | None = None):
     from llm_tools.agent_tools import ToolContext
 
     ctx = ToolContext(analysis_root=project_root or "")
+    response = None
     try:
         response = agent.get_response_with_tools(user_prompt, ctx)
     except Exception as e:
         print(f"工具环调用失败，退回普通调用: {type(e).__name__}")
-        response = agent.get_response(user_prompt)
+        try:
+            response = agent.get_response(user_prompt)
+        except Exception as e2:
+            # LLM 服务彻底不可用（连接/超时）→ 降级文案，不抛 500
+            print(f"[WARN] ask 的 LLM 调用失败: {type(e2).__name__}: {e2}")
+            return {
+                "response": "（LLM 服务暂不可用，请稍后重试。已收到您的问题："
+                + question[:100] + "）",
+                "graph": EMPTY_GRAPH,
+            }
 
     graph = _extract_graph(response)
     return {"response": response, "graph": graph}

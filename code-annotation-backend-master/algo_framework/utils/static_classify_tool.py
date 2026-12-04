@@ -541,7 +541,7 @@ def scan_code(code: str) -> TreeSitterOutput:
 def scan_file(file_path: tuple[str, ...]) -> TreeSitterOutput:
     task_data["task_progress"] += 1
     check_and_update(task_data["task_id_saved"], task_data["task_progress"])
-    with open(file_path[0], "r", encoding="gbk", errors="ignore") as f:
+    with open(file_path[0], "r", encoding="utf-8", errors="replace") as f:
         return scan_code(f.read())
 
 

@@ -270,12 +270,22 @@ class CodeRewriter:
                         # tagTarget_relations.append(DepRelation(match, suggestion))
         return "\n".join(content_lines), tagTarget_relations
 
+    # 嵌入模型单例缓存：每次 vectorize 都 new SentenceTransformer 会
+    # 重新加载 103 权重（数秒×N 次调用），进程内复用一个实例
+    _embedding_model = None
+
+    @classmethod
+    def _get_embedding_model(cls):
+        if cls._embedding_model is None:
+            cls._embedding_model = SentenceTransformer(
+                resource_path("../models/all-MiniLM-L6-v2"), device="cpu"
+            )
+        return cls._embedding_model
+
     @staticmethod
     def vectorize(errors: list[ErrorSnippet]) -> dict[ErrorSnippet, VectorType]:
-        # TODO:计算errors的向量，返回<error,vector>的字典，VectorType的类型定义在utils/data_structures修改
-        embedding_model = SentenceTransformer(
-            resource_path("../models/all-MiniLM-L6-v2"), device="cpu"
-        )
+        # 计算 errors 的向量，返回 <error, vector> 字典
+        embedding_model = CodeRewriter._get_embedding_model()
         embeddings = {
             error_snippet: embedding_model.encode(error_snippet.code_content)
             for error_snippet in errors[0]

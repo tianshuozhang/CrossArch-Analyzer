@@ -46,6 +46,16 @@ class PreScreener:
         kept_files = pre_screener.filter_files(all_files)
         print(f"预筛选完成: 保留 {len(kept_files)}/{len(all_files)} 个文件")
 
+        # 保底：信任策略过滤器（面向内核/驱动代码）对普通业务代码会全灭
+        #（如纯 iostream 的 main.cpp 无 arch 目录/平台宏/SIMD 特征 → 保留 0 个）。
+        # 分析平台不能对普通项目返回空结果——全丢时回退保留全部源文件，
+        # 上限 50 个防止大项目失控。
+        if not kept_files and all_files:
+            kept_files = list(all_files.keys())[:50]
+            print(
+                f"预筛选全灭（普通项目无架构特征），回退保留全部源文件（上限50）：{len(kept_files)} 个"
+            )
+
         temp_dir = tempfile.mkdtemp(prefix="prescreened_")
         print(f"创建临时目录: {temp_dir}")
 
