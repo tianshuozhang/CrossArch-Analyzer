@@ -428,7 +428,25 @@ export default defineComponent({
     // 上传修改后的代码重新打开
     async function uploadModifiedCode() {
       if (!selectedPath.value) return
-      showToast('修改已记录在本地视图（后端保存接口待接入）')
+      // 取当前编辑后的代码内容回写后端（File/save，file_data 为 JSON 字符串）
+      const content = codeLines.value.map((l) => l.text).join('\n')
+      const fileData = JSON.stringify({
+        file_content: content,
+        tag_data: codeLines.value.map((l, i) => ({
+          start: i + 1,
+          end: i + 1,
+          arch_names: Array.isArray(l.tags) ? l.tags : (l.tags ? [l.tags] : []),
+        })),
+      })
+      const res = await rawPost('/api/File/save', {
+        file_path: selectedPath.value,
+        file_data: fileData,
+      })
+      if (res && res.state === 'success') {
+        showToast('修改已保存到后端')
+      } else {
+        showToast((res && res.description) || '保存失败')
+      }
     }
 
     // ---------- 底层 fetch 封装（带 token，form-data） ----------
