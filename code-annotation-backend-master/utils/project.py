@@ -29,9 +29,12 @@ def execute_open_project(user_id: int, project_id: int):
     opened_project_id = user_db.get_opened_project_id(user_id)
     if opened_project_id == project_id:
         return True
-    # === 2. 检查用户是否有已打开的项目，如果有，那么关闭它 ===
+    # === 2. 检查用户是否有已打开的项目，如果有，那么关闭【它】 ===
+    # 注意：要关闭的是当前已打开的项目（opened_project_id），
+    # 原实现误传了要打开的新 project_id —— close 把 open/ 目录
+    # （旧项目内容）打包覆盖到【新项目的 zip】，实测导致新 zip 内容被污染
     if opened_project_id is not None and opened_project_id != 0:
-        execute_close_project(user_id, project_id)
+        execute_close_project(user_id, opened_project_id)
 
     # === 3. 打开项目 ===
     zip_extract_file_to(
