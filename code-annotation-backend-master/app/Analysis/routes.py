@@ -321,24 +321,24 @@ def analysis(user_id: int):
         )
     project_id = int(project_id)
 
-    # === 2. 将项目复制到analysis目录下，如果是当前项目，就复制，如果是其他项目，就解压 ===
-    # 约定：任务工作目录 = analysis/<task_id>/content/（与 open 目录结构一致，
-    # 线程侧 path_dir_analysis_content 读取的就是这里）
+    # === 2. 将项目 zip 快照解压到任务目录 ===
+    # 约定：任务工作目录 = analysis/<task_id>/content/
     task_id = task_db.add_task(project_id)
-    opened_project_id = user_db.get_opened_project_id(user_id=user_id)
     analysis_project_root = path_dir_analysis_task(user_id, task_id)
     content_root = path_dir_analysis_content(user_id, task_id)
-    if opened_project_id == project_id:
-        # 当前打开的项目：open/content 里的内容直接复制为 content/
-        # （copytree 要求目标目录不存在，因此不预建）
-        shutil.copytree(path_dir_open_content(user_id=user_id), content_root)
-    else:
-        # 未打开的项目：zip 里的内容在 content/ 前缀下，
-        # 直接解压到任务根 —— zip 的 content/ 即任务 content/（无需搬移）
+    # 统一从项目 zip 快照解压（不再区分"当前打开项目走 open/content"）：
+    # open/content 是共享可变目录——分析进行中用户打开/上传其他项目会把它
+    # 整个换掉，正在分析的任务读到错文件（实测竞态：任务目录里出现别的
+    # 项目的内容）；zip 是上传时的不可变快照，永远稳定且两条路径行为统一。
+    zip_path = path_file_save_zip(user_id, project_id)
+    if os.path.exists(zip_path):
         zip_extract_file_to(
-            src_zip_path=path_file_save_zip(user_id, project_id),
+            src_zip_path=zip_path,
             dst_dir_path=analysis_project_root,
         )
+    else:
+        # 兜底：zip 丢失（极端）时才用当前 open 目录
+        shutil.copytree(path_dir_open_content(user_id=user_id), content_root)
 
     # === 3. 启动分析任务 ===
     execute_analysis(task_id=task_id, user_id=user_id)

@@ -37,15 +37,24 @@ def _register_project_and_save(
     try:
         if ext == ".zip":
             # === 如果是zip，先解压整理好目录结构，然后压缩到对应位置 ===
-            extract_root_path = path_dir_extract(user_id)
-            path_tool_clean_dir(extract_root_path)
-            zip_extract_fileStorage_to(file, path_dir_extract_content(user_id))
-            os.makedirs(path_dir_extract_graph(user_id))
-            zip_pack_dir_to(
-                src_root_dir_path=extract_root_path,
-                dst_zip_path=path_file_save_zip(user_id, project_id),
+            # 使用每次上传独立的临时目录（原实现共用 data/<uid>/extract，
+            # 并发上传时互相清空/覆盖 → 项目 zip 里装进别的项目内容，实测复现）
+            import tempfile
+
+            extract_root_path = tempfile.mkdtemp(
+                prefix=f"upload_{user_id}_{project_id}_"
             )
-            shutil.rmtree(extract_root_path, ignore_errors=True)
+            try:
+                content_dir = os.path.join(extract_root_path, "content")
+                os.makedirs(content_dir, exist_ok=True)
+                zip_extract_fileStorage_to(file, content_dir)
+                os.makedirs(os.path.join(extract_root_path, "graph"), exist_ok=True)
+                zip_pack_dir_to(
+                    src_root_dir_path=extract_root_path,
+                    dst_zip_path=path_file_save_zip(user_id, project_id),
+                )
+            finally:
+                shutil.rmtree(extract_root_path, ignore_errors=True)
 
         else:
             # === 如果不是zip，则生成一个整理好目录结构的zip ===

@@ -102,11 +102,17 @@ class DBc:
         但 sqlite3 共享 cursor 上，execute 后未 fetch 就让出锁，
         其它线程再 execute 会触发 "Recursive use of cursors not allowed"。
         读路径必须用 _fetch="one"/"all"，在同一次持锁内完成取数。
+
+        另：insert 后拿自增 id 必须用 `self.lastrowid`（锁内捕获的副本），
+        绝不能在锁外用 self.cursor.lastrowid —— 并发 insert 时后者已指向
+        另一线程的插入（实测导致两个项目拿到同一个 project_id）。
         """
         sql = _mysql_to_sqlite(sql)
         try:
             with _lock:
                 self.cursor.execute(sql, params)
+                # 锁内捕获 lastrowid，避免并发 insert 覆盖
+                self._lastrowid = self.cursor.lastrowid
                 if _fetch == "one":
                     row = self.cursor.fetchone()
                     self.con.commit()
@@ -120,6 +126,11 @@ class DBc:
             self.con.rollback()
             print(f"SQL执行错误: {e}, SQL: {sql}, Params: {params}")
             raise
+
+    @property
+    def lastrowid(self):
+        """最近一次 execute（本线程）插入行的 rowid（锁内捕获的副本）。"""
+        return getattr(self, "_lastrowid", None)
 
     def execute_one(self, sql, params=()):
         """execute 并 fetchone（单次持锁，线程安全的单行查询）"""
