@@ -1,0 +1,19 @@
+# 语言统计（GitHub linguist）修正：
+# 下列 C++ 文件是 Eigen 库的头文件切片，作为静态分析的【测试样本/数据】
+# 存在于仓库（非产品源码），却占了仓库字节大头，导致 GitHub 语言统计
+# 显示 C++ 71%。标记 linguist-vendored 将其排除出语言统计。
+
+# 后端 algo_framework 的测试样本
+code-annotation-backend-master/algo_framework/PacketMath.h linguist-vendored
+code-annotation-backend-master/algo_framework/PacketMath_back.h linguist-vendored
+code-annotation-backend-master/algo_framework/test.h linguist-vendored
+code-annotation-backend-master/test_eigen/PacketMath.h linguist-vendored
+
+# LLM 目录（早期实验版）的样本
+LLM/algo_framework/PacketMath.h linguist-vendored
+LLM/algo_framework/PacketMath_back.h linguist-vendored
+LLM/algo_framework/test.h linguist-vendored
+LLM/PacketMath.h linguist-vendored
+LLM/PacketMath_corrected.h linguist-vendored
+LLM/testcase.h linguist-vendored
+LLM/config/test.h linguist-vendored
